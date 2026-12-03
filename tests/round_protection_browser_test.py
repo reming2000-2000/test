@@ -77,8 +77,8 @@ with sync_playwright() as p:
  page.locator('[data-remove-custom="custom_1"]').click();check_breakdown()
  # Fixed restored adoptions, including old rounded values, must stay protected.
  reset();base();round_();fill('adopt-removal','0');fill('adopt-overhead','55774')
- text=copy();before=snapshot();restore(text)
- assert copy()==text # no source metadata or extra characters in the compact format
+ text='\n'.join(line for line in copy().splitlines() if not line.startswith('状態：'));restore(text)
+ assert copy()==text+'\n状態：復復'
  fill('parts','900000');fill('workers','4');round_()
  assert adopt('materials')=='42500' and adopt('labor')=='87000' and adopt('removal')=='0'
  assert adopt('overhead')=='55774' and mode()=='manual'

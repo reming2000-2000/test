@@ -127,14 +127,15 @@ with sync_playwright() as p:
  expect(page.locator('#setting-changes')).to_be_visible();expect(page.locator('#changes')).to_contain_text('採用額の変更はありません')
  page.locator('#preview').click();expect(page.locator('#summary-text')).to_contain_text('【標準設定の変更】')
  saved=simple_copy();restore(saved,False)
- expect(page.locator('#setting-change-list')).to_contain_text('復元 9％')
- fill('parts','1500000');expect(page.locator('#setting-change-list')).to_contain_text('規定 3％ → 復元 9％')
+ expect(page.locator('#setting-change-list')).to_contain_text('手動 9％')
+ fill('parts','1500000');expect(page.locator('#setting-change-list')).to_contain_text('規定 3％ → 手動 9％')
  settings();page.locator('#reset-parts-rates').click();fill('overheadRate','10');assert page.locator('#setting-changes').is_hidden()
  # 7: compact preview matches the clipboard without an automatic timestamp.
  reset();base();page.locator('#simple-preview').evaluate('(el)=>el.open=true')
  expect(page.locator('#simple-text')).to_contain_text('見積')
  assert '日本時間' not in page.locator('#simple-text').inner_text()
- assert len(page.locator('#simple-text').inner_text().splitlines())==5
+ simple_lines=page.locator('#simple-text').inner_text().splitlines()
+ assert len(simple_lines)==6 and simple_lines[-1]=='状態：自自'
  fill('adopt-materials','70000');fill('memo-materials','特殊条件 "確認"／追加')
  text=simple_copy();assert page.locator('#simple-text').inner_text()==text
  page.locator('#add-custom-item').click();fill('custom-name-custom_1','<img src=x onerror=alert(1)>');fill('custom-amount-custom_1','5000')

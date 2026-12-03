@@ -6,6 +6,9 @@
  const linkedIds=['materials','removal','protection','overhead'];
  const start='NekoAssist 簡易シート v1',end='NekoAssist 簡易シート 終了';
  const modes={auto:'自動',rounded:'端数自動',manual:'手動',linked:'引継率'};
+ const statePrefix='状態：';
+ const rateModeCodes={auto:'自',manual:'手',imported:'復'};
+ const rateModesByCode=Object.fromEntries(Object.entries(rateModeCodes).map(([mode,code])=>[code,mode]));
  function encodeV1(s,time,mode,rounded,links={}){
   const lines=[start,'出力日時：'+time,'【基本条件】'];
   fields.forEach(([id,label,unit],i)=>{if(i===3)lines.push('【掛率・単価】');lines.push(label+'：'+E.format(s.p[id])+unit);});
@@ -91,12 +94,32 @@
     if(base>0n){links[id]={amount:data.adopted[id],base};if(id==='overhead')mode='linked';}
    }
   }
-  return {...data,links,mode,result:E.calculate(data.p,data.adopted,mode,data.extraItems,links,data.order)};
+  const roundedItems=data.roundedItems?.filter(id=>!links[id]);
+  return {...data,...(roundedItems?{roundedItems}:{}),links,mode,result:E.calculate(data.p,data.adopted,mode,data.extraItems,links,data.order)};
  }
 
  const shortNames={parts:'部品',labor:'作業',materials:'資材',shipping:'運搬',removal:'撤去',protection:'養生',overhead:'諸経費'};
  const fixedLabels=Object.fromEntries(E.items);
  const effectiveRateIds=['materials','removal','protection'];
+ function memoLines(text){return text.split(/\r\n?|\n/).map(line=>line.trim()).filter(Boolean);}
+ function hasCalculationState(text){
+  const lines=memoLines(text);
+  return text.trimStart().startsWith('見積')&&!lines.includes(start)&&lines.slice(5).some(line=>line.startsWith(statePrefix));
+ }
+ function decodeCalculationState(stateLine,data){
+  const match=/^([自手復])([自手復])(?:／端数=([^／]+))?$/.exec(stateLine);
+  if(!match)throw Error('計算状態の書式を確認してください。');
+  const [,materials,removal,roundedNames]=match;
+  const rowsByName=new Map(data.result.rows.map(row=>[shortNames[row.id]??row.id.replace('custom_','追加'),row]));
+  const roundedItems=new Set();
+  for(const name of roundedNames?.split('・')??[]){
+   const row=rowsByName.get(name);
+   if(!row||['parts','overhead'].includes(row.id)||roundedItems.has(row.id))throw Error('端数調整済みの費目を確認してください。');
+   if(data.links[row.id]||row.adopted===null||E.roundStandardAmount(row.adopted)!==row.adopted)throw Error('端数調整済みの採用状態に矛盾があります。');
+   roundedItems.add(row.id);
+  }
+  return {partsRateModes:{materialsRate:rateModesByCode[materials],removalRate:rateModesByCode[removal]},roundedItems:[...roundedItems]};
+ }
  function effectiveRate(row,parts){
   if(!effectiveRateIds.includes(row.id)||row.adopted===null||row.booked===row.standard||parts===0n)return '';
   const rate=E.ratio(row.booked,parts,2,false).slice(0,-1).replace(/0+$/,'').replace(/\.$/,'');
@@ -108,7 +131,7 @@
   if(quoted)throw Error('メモの引用符を確認してください。');entries.push(current);return entries;
  }
  // Keep the time argument for existing callers; compact copies omit timestamps.
- function encode(s,_time,mode,rounded,links={}){
+ function encode(s,_time,mode,rounded,links={},calculationState){
   const fmt=E.format,lines=[`見積${fmt(s.total)}円（税別）｜部品${fmt(s.p.parts)}円・${fmt(s.p.workers)}人・部品送料${fmt(s.p.shipping)}円`,
    `掛率：資材${fmt(s.p.materialsRate)}%／撤去${fmt(s.p.removalRate)}%／養生${fmt(s.p.protectionRate)}%／諸経費${fmt(s.p.overheadRate)}%／福利${fmt(s.p.welfareRate)}%`,
    `単価：作業${fmt(s.p.laborPrice)}円／人・運搬${fmt(s.p.workerShipping)}円／人`];
@@ -126,13 +149,20 @@
   // Extra definitions already appear in display order. Only other moves need a breakdown.
   const defaultOrder=E.defaultOrder(orderedExtras);
   if(s.rows.some((row,i)=>row.id!==defaultOrder[i]))lines.push('内訳：'+s.rows.map(row=>names[row.id]+'='+fmt(row.booked)).join('／'));
-  if(Object.keys(links).length)lines.push('連動：'+Object.entries(links).map(([id,link])=>names[id]+E.format(link.amount)+'/'+E.format(link.base)).join('／'));
+  const linked=linkedIds.filter(id=>links[id]);
+  if(linked.length)lines.push('連動：'+linked.map(id=>names[id]+E.format(links[id].amount)+'/'+E.format(links[id].base)).join('／'));
+  if(calculationState){
+   const {partsRateModes,roundedItems}=calculationState;
+   const codes=rateModeCodes[partsRateModes.materialsRate]+rateModeCodes[partsRateModes.removalRate];
+   const roundedNames=s.rows.filter(row=>roundedItems.has(row.id)).map(row=>names[row.id]);
+   lines.push(statePrefix+codes+(roundedNames.length?'／端数='+roundedNames.join('・'):''));
+  }
   const text=lines.join('\n');if(s.extraItems.length>100||text.length>50000)throw Error('簡易版は追加100項目・50,000文字までです。');return text;
  }
  function decode(text){
   if(typeof text!=='string'||text.length>50000)throw Error('簡易版は50,000文字以内で貼り付けてください。');
-  if(text.split(/\r?\n/).some(line=>line.trim()===start))return decodeV1(text);
-  const lines=text.trim().replace(/\r\n?/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean);
+  const lines=memoLines(text);
+  if(lines.includes(start))return decodeV1(text);
   const header=/^見積([\d,.]+)円（税別）｜部品([\d,.]+)円・([\d,.]+)人・部品送料([\d,.]+)円(?:｜(.+))?$/.exec(lines[0]||'');
   const rates=/^掛率：資材([\d,.]+)%／撤去([\d,.]+)%／養生([\d,.]+)%／諸経費([\d,.]+)%／福利([\d,.]+)%$/.exec(lines[1]||'');
   const prices=/^単価：作業([\d,.]+)円／人・運搬([\d,.]+)円／人$/.exec(lines[2]||'');
@@ -141,8 +171,12 @@
   const names=Object.fromEntries(Object.entries(shortNames).map(([id,name])=>[name,fixedLabels[id]]));
   const out=[start,...(header[5]?['出力日時：'+header[5]]:[]),'部品代：'+header[2]+'円','作業人員：'+header[3]+'人','部品送料：'+header[4]+'円',
    '消耗資材費率：'+rates[1]+'％','撤去品引取費率：'+rates[2]+'％','養生・安全対策費率：'+rates[3]+'％','諸経費率：'+rates[4]+'％','法定福利費率：'+rates[5]+'％','交換作業売価単価：'+prices[1]+'円／人','作業員送料単価：'+prices[2]+'円／人'];
-  const rest=lines.slice(5);let linkLine,breakdownLine;
+  const rest=lines.slice(5);let linkLine,breakdownLine,stateLine;
   for(const line of rest){
+   if(line.startsWith(statePrefix)){
+    if(stateLine!==undefined)throw Error('計算状態が重複しています。');
+    stateLine=line.slice(statePrefix.length);continue;
+   }
    if(line.startsWith('内訳：')){if(breakdownLine!==undefined)throw Error('内訳が重複しています。');breakdownLine=line.slice(3);continue;}
    if(line.startsWith('連動：')){if(linkLine)throw Error('連動設定が重複しています。');linkLine=line.slice(3);continue;}
    const extra=/^(追加\d+)：("(?:\\.|[^"\\])*")／([\d,.]+)円(?:〔([^〕]+)〕)?$/.exec(line);
@@ -171,8 +205,8 @@
    const raw=printedRows[i].value,cleaned=raw.replaceAll(',','');
    if(raw.length>40||!/^\d+(?:\.\d{1,12})?$/.test(cleaned)||(raw.includes(',')&&!/^\d{1,3}(?:,\d{3})+(?:\.\d{1,12})?$/.test(raw))||E.decimal(cleaned)!==data.result.rows[i].booked)throw Error('内訳の金額と計算条件が一致しません。');
   }
-  return data;
+  return stateLine===undefined?data:{...data,...decodeCalculationState(stateLine,data)};
  }
- const api={encode,encodeV1,decode,forImport,linkedIds};
+ const api={encode,encodeV1,decode,forImport,hasCalculationState,linkedIds};
  if(typeof module!=='undefined')module.exports=api;else root.EstimatePortable=api;
 })(typeof window!=='undefined'?window:globalThis);

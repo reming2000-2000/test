@@ -9,7 +9,7 @@
 <meta name="application-name" content="CAT">
 <meta name="apple-mobile-web-app-title" content="CAT">
 <meta name="theme-color" content="#245b86">
-<title>CAT</title><link rel="stylesheet" href="styles.css?v=27"><script src="calc.js?v=19" defer></script><script src="portable.js?v=5" defer></script><script src="company-import.js?v=4" defer></script><script src="company-import-ui.js?v=3" defer></script><script src="app.js?v=29" defer></script>
+<title>CAT</title><link rel="stylesheet" href="styles.css?v=27"><script src="calc.js?v=19" defer></script><script src="portable.js?v=6" defer></script><script src="company-import.js?v=4" defer></script><script src="company-import-ui.js?v=3" defer></script><script src="app.js?v=30" defer></script>
 <link rel="stylesheet" href="cat.css?v=1"><script src="cat.js?v=3" defer></script>
 </head>
 <body>
@@ -24,7 +24,7 @@
  <p class="field-guide">以前コピーした簡易版を貼り付け、内容を確認して反映します。現在の入力は置き換わります。</p>
  <label class="input-label" for="import-text">CATの簡易シート</label><textarea id="import-text" rows="6" maxlength="50000" placeholder="簡易コピー全文を貼り付け（以前の簡易シートも対応）" autocomplete="off" spellcheck="false"></textarea>
  <label class="import-option"><input id="import-proportional" type="checkbox" aria-describedby="import-mode-guide" checked> 補正した経費を、採用時の割合で連動させる</label>
- <p class="field-guide" id="import-mode-guide">チェックあり：対象経費を割合で連動。なし：固定額は固定のまま復元。</p>
+ <p class="field-guide" id="import-mode-guide">新しい簡易版は保存した状態を復元します。対象経費を割合で連動させる場合はチェックしてください。旧形式では初期状態でチェックが入ります。</p>
  <details id="import-help" class="inline-help"><summary>固定と連動の違い・具体例</summary><p>部品代85万円・消耗資材費7万円を復元する例です。復元直後の金額は同じですが、その後の部品代変更で違いが出ます。</p><dl class="amount-definitions"><div><dt>チェックあり</dt><dd>部品代を170万円にすると、同じ割合で14万円に連動します。</dd></div><div><dt>チェックなし</dt><dd>固定額で出力した7万円は、部品代を変えても7万円のままです。</dd></div></dl><p>対象は消耗資材費・撤去品引取費・養生・安全対策費（部品代比）と、手動の諸経費（小計比）です。基準額0円では割合を作らず固定額で復元します。</p><p>部品代・交換作業費・送料・追加項目の手動採用額は固定です。採用額が空欄なら元の設定率・単価で計算します。</p><p>既に割合連動で出力したメモは、チェックなしでも連動状態を復元します。諸経費の端数調整付き自動連動も維持します。</p></details>
  <button id="check-import" type="button" class="button secondary">内容を確認</button><p id="import-error" class="input-error" role="status"></p>
  <div id="import-preview" hidden><pre id="import-summary"></pre><button id="apply-import" type="button" class="button primary">この条件を反映</button></div><p id="import-notice" class="notice" role="status"></p>
@@ -67,7 +67,7 @@
 </details>
 <form id="estimate-form" autocomplete="off" novalidate>
 <section class="panel" aria-labelledby="basic-title"><div class="section-heading"><h2 id="basic-title"><span class="step">01</span>基本入力</h2><span class="muted small">金額は税別</span></div><div id="basic-fields" class="basic-grid"></div><p class="field-guide">Enter／次へで入力欄を移動できます。作業人員は交換作業費と送料に共通です。1.5人など、小数も入力できます。</p></section>
-<details class="settings panel"><summary>標準設定 <span>掛率・単価を調整</span></summary><div id="setting-fields" class="settings-grid"></div><div class="parts-rate-toolbar"><p>消耗資材費率・撤去品引取費率は部品代に連動します。率の手入力・条件の読み込み後はその値を保持します。</p><button id="reset-parts-rates" type="button" class="button secondary" hidden>2項目を部品代に連動させる</button></div><details id="cost-help" class="inline-help"><summary>参考原価の計算方法・入力できる桁数</summary><p>交換作業費の参考原価は作業人員×36,000円。法定福利費の参考原価は計上額×0.66。消耗資材費・撤去品引取費・養生・安全対策費・諸経費は見積計上額×62％（利益率38％）です。</p><p>法定福利費とすべての参考原価は1円未満切り捨て。参考原価は確認用で、合計へ加算しません。交換作業費が参考原価を下回ると注意を表示しますが、計算・コピー・出力は続けられます。</p><p>金額は小数2桁、作業人員・率は小数3桁まで入力できます。</p></details></details>
+<details class="settings panel"><summary>標準設定 <span>掛率・単価を調整</span></summary><div id="setting-fields" class="settings-grid"></div><div class="parts-rate-toolbar"><p>消耗資材費率・撤去品引取費率は部品代に連動します。手入力した率は保持します。簡易版は保存した掛率の状態を引き継ぎます。</p><button id="reset-parts-rates" type="button" class="button secondary" hidden>2項目を部品代に連動させる</button></div><details id="cost-help" class="inline-help"><summary>参考原価の計算方法・入力できる桁数</summary><p>交換作業費の参考原価は作業人員×36,000円。法定福利費の参考原価は計上額×0.66。消耗資材費・撤去品引取費・養生・安全対策費・諸経費は見積計上額×62％（利益率38％）です。</p><p>法定福利費とすべての参考原価は1円未満切り捨て。参考原価は確認用で、合計へ加算しません。交換作業費が参考原価を下回ると注意を表示しますが、計算・コピー・出力は続けられます。</p><p>金額は小数2桁、作業人員・率は小数3桁まで入力できます。</p></details></details>
 <details id="company-recalc" class="panel company-recalc" hidden>
  <summary>取込後の再計算</summary>
  <fieldset class="recalc-fieldset">
@@ -87,7 +87,7 @@
   <button id="company-recalc-cancel" class="text-button" type="button" hidden>キャンセル</button>
  </div>
 </details>
-<div class="rounding-toolbar"><div><button id="round-standard" type="button" class="button secondary">標準額の端数を整えて採用</button><p>空欄・この画面で一括調整した項目が対象。手動額・復元額・部品代は保持します。100万円以上は1,000円単位、それ未満は100円単位で切り捨て。諸経費の手動固定・復元した連動も維持します。</p><button id="undo-round" type="button" class="text-button" hidden>調整前に戻す</button><small id="undo-round-help" hidden>次の編集まで取り消せます。</small></div><div class="rounding-feedback"><p id="round-notice" role="status"></p><details id="round-held" class="inline-help" hidden><summary>端数調整の対象外だった費目</summary><ul id="round-held-items"></ul></details></div></div>
+<div class="rounding-toolbar"><div><button id="round-standard" type="button" class="button secondary">標準額の端数を整えて採用</button><p>空欄と端数調整済みの項目が対象。手動固定・引継連動・部品代は保持します。100万円以上は1,000円単位、それ未満は100円単位で切り捨て。諸経費の手動固定・復元した連動も維持します。</p><button id="undo-round" type="button" class="text-button" hidden>調整前に戻す</button><small id="undo-round-help" hidden>次の編集まで取り消せます。</small></div><div class="rounding-feedback"><p id="round-notice" role="status"></p><details id="round-held" class="inline-help" hidden><summary>端数調整の対象外だった費目</summary><ul id="round-held-items"></ul></details></div></div>
 <details id="reference-rules" class="panel reference-rules">
  <summary>見積計算の参考値 <span>掛率・交通費などの目安</span></summary>
  <p class="reference-intro">見積検討用の参考値です。実際の工事内容に応じて、標準設定・採用額を調整してください。CATの計算方法・端数処理を基準に使用します。</p>
@@ -171,7 +171,7 @@
 </section>
 <section class="panel" aria-labelledby="changes-title"><div class="section-heading"><h2 id="changes-title"><span class="step">03</span>標準から変更した項目</h2><span id="change-count" class="tag"></span></div><p id="review-guide" class="review-guide" hidden>赤枠：標準との差が1％以上、かつ差額100円以上（標準額100万円以上は1,000円以上）。</p><div id="setting-changes" class="setting-changes" hidden><h3>標準設定の変更</h3><ul id="setting-change-list"></ul></div><div id="changes"></div></section>
 <section class="panel export-panel" aria-labelledby="export-title"><div class="section-heading"><div><h2 id="export-title"><span class="step">04</span>結果を持ち出す</h2><p class="muted small">条件・内訳・補正理由をまとめた確認シートを生成します。</p></div></div><div class="export-actions"><button id="save-image" class="button primary">画像として保存 <span>PNG ↓</span></button><button id="copy-text" class="button secondary">結果をテキストでコピー</button><button id="copy-simple" class="button secondary">簡易版をコピー</button><button id="preview" class="text-button">保存用サマリーを確認</button></div><p class="field-guide">簡易版は掛率・採用額・メモを短くまとめます。後日、画面上部に貼り付けると同じ条件で再計算できます。</p><details id="simple-preview" class="simple-preview"><summary>簡易コピーの内容を確認</summary><pre id="simple-text"></pre></details><div id="summary-preview" hidden><h3>見積計算結果の確認シート</h3><pre id="summary-text"></pre></div><div id="image-fallback" hidden><p>保存が始まらない場合は、画像を長押しするか、下のリンクから保存してください。</p><a id="image-link" download>PNG画像をダウンロード</a><img id="export-image" alt="見積計算結果の確認シート"></div><div id="copy-fallback" hidden><label for="copy-area">コピーできない場合は、以下を選択してコピーしてください。</label><textarea id="copy-area" readonly rows="14"></textarea></div><p id="notice" role="status" class="notice"></p></section>
-<footer><span class="footer-product">CAT <small id="app-version">v1.7.2</small></span><span>計算はブラウザ内で完結 · 保存はあなたの操作で</span></footer>
+<footer><span class="footer-product">CAT <small id="app-version">v1.8.0</small></span><span>計算はブラウザ内で完結 · 保存はあなたの操作で</span></footer>
 </main>
 
 </body></html>

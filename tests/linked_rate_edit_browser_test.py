@@ -133,7 +133,7 @@ with sync_playwright() as playwright:
         assert text(page, 'grand-total') == before
         page.close()
 
-    seed.locator('#reset-parts-rates').click()
+    expect(seed.locator('#mode-materialsRate')).to_have_attribute('data-mode', 'auto')
     seed.locator('#parts').focus()
     seed.locator('#parts').fill('1500000')
     seed.locator('#materialsRate').fill('03.000')

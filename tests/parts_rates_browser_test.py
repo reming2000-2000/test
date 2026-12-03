@@ -50,10 +50,10 @@ with sync_playwright() as p:
  page.locator('#reset-parts-rates').click();assert page.locator('#copy-simple').is_enabled()
  fill('parts','0');assert page.locator('#materialsRate').input_value()=='3'
  fill('parts','');assert page.locator('#materialsRate').input_value()=='3'
- # New and old copied conditions both retain their rates when parts later change tiers.
+ # Older compact copies and v1 retain their rates when parts later change tiers.
  page.on('dialog',lambda d:d.accept());page.locator('#reset').click();modes('auto','auto')
  fill('parts','381200');page.locator('#copy-simple').click();expect(page.locator('#notice')).to_contain_text('簡易版をコピーしました')
- compact=page.evaluate('navigator.clipboard.readText()')
+ compact='\n'.join(line for line in page.evaluate('navigator.clipboard.readText()').splitlines() if not line.startswith('状態：'))
  assert '資材7%／撤去5%' in compact
  legacy=page.evaluate("""() => {const p=Object.fromEntries(Object.entries({...Estimate.defaults,parts:'850000'}).map(([id,n])=>[id,Estimate.decimal(n)]));return EstimatePortable.encodeV1({p,extraItems:[],memos:{},...Estimate.calculate(p,{},'auto')},'日時','auto',false);} """)
  for copied,m,r in [(compact,'7','5'),(legacy,'5','3')]:

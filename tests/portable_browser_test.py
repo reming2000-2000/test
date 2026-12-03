@@ -63,7 +63,7 @@ with sync_playwright() as p:
  # Editing linked adoption makes it fixed. Clearing returns to the standard rate.
  fill('adopt-materials','65000');assert page.locator('#link-help-materials').is_hidden()
  fill('parts','1700000');assert page.locator('#booked-materials').inner_text()=='65,000円'
- fill('adopt-materials','');assert page.locator('#booked-materials').inner_text()=='85,000円'
+ fill('adopt-materials','');assert page.locator('#booked-materials').inner_text()=='51,000円'
  # Settings edit deliberately replaces a linked rate.
  prepare(compact);apply();page.locator('details.settings').evaluate('(el)=>el.open=true')
  fill('materialsRate','7');page.locator('#materialsRate').press('Tab')

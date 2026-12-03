@@ -44,11 +44,14 @@ function syncPartsRates(){
   $(id).value=E.format(rates[id]);
  }
 }
+function partsRateModeLabel(mode,valid){
+ return mode==='auto'?(valid?'部品代に自動連動':'部品代の入力待ち'):mode==='imported'?'復元した掛率を保持':'手動の掛率を保持';
+}
 function renderPartsRateModes(){
  const parsed=E.parse($('parts').value),valid=!parsed.error&&parsed.value>0n;
  for(const id of partsRateIds){
   const mode=partsRateModes[id],node=$('mode-'+id);
-  node.textContent=mode==='auto'?(valid?'部品代に自動連動':'部品代の入力待ち'):mode==='imported'?'復元した掛率を保持':'手動の掛率を保持';
+  node.textContent=partsRateModeLabel(mode,valid);
   node.dataset.mode=mode;
  }
  $('reset-parts-rates').hidden=partsRateIds.every(id=>partsRateModes[id]==='auto');
@@ -399,7 +402,7 @@ function renderSettingChanges(){
  state.settingChanges=lines;$('setting-changes').hidden=!lines.length;$('setting-change-list').replaceChildren();
  for(const line of lines){const li=document.createElement('li');li.textContent=line;$('setting-change-list').append(li);}
 }
-function simpleText(){return window.EstimatePortable.encode(state,null,overheadMode(),overheadRounded,rateLinks);}
+function simpleText(){return window.EstimatePortable.encode(state,null,overheadMode(),overheadRounded,rateLinks,{partsRateModes,roundedItems});}
 function renderSimplePreview(){
  if(!$('simple-preview').open){$('simple-text').textContent='';return;}
  if(invalid){$('simple-text').textContent='入力内容を確認してください。修正後にコピー内容を表示します。';return;}
@@ -679,18 +682,26 @@ function summary(time){
  const other=s.rows.filter(r=>r.diff===0n && s.memos[r.id]);if(other.length)sections.push(['その他のメモ',other.map(r=>`${r.label}：${s.memos[r.id]}`)]);
  return {sections,text:`見積計算結果の確認シート\n出力日時：${time.display}\n\n`+sections.map(([title,lines])=>`【${title}】\n${lines.join('\n')}`).join('\n\n')};
 }
-let pendingImport=null;
-function resetImport(){pendingImport=null;$('import-text').value='';$('import-preview').hidden=true;$('import-error').textContent='';$('import-notice').textContent='';$('import-proportional').checked=true;}
+let pendingImport=null,importHasCalculationState=false;
+function resetImport(){clearImportPreview();$('import-text').value='';importHasCalculationState=false;$('import-proportional').checked=true;}
 function clearImportPreview(){pendingImport=null;$('import-preview').hidden=true;$('import-error').textContent='';$('import-notice').textContent='';}
-$('import-text').addEventListener('input',clearImportPreview);
+$('import-text').addEventListener('input',event=>{
+ clearImportPreview();
+ const hasState=window.EstimatePortable.hasCalculationState(event.target.value);
+ if(hasState!==importHasCalculationState)$('import-proportional').checked=!hasState;
+ importHasCalculationState=hasState;
+});
 $('import-proportional').addEventListener('change',clearImportPreview);
 $('check-import').addEventListener('click',()=>{
  clearImportPreview();
  try{
   const data=window.EstimatePortable.forImport(window.EstimatePortable.decode($('import-text').value),$('import-proportional').checked);
   const linkLines=E.items.filter(([id])=>data.links[id]).map(([id,label])=>label+'：'+(id==='overhead'?'小計':'部品代')+'比 約'+E.ratio(data.links[id].amount,data.links[id].base,4,false));
-  const fixed=data.result.rows.filter(r=>r.adopted!==null&&!data.links[r.id]&&!(r.id==='overhead'&&data.mode==='rounded'));
-  $('import-summary').textContent=[...(data.time?['出力日時：'+data.time]:[]),...basic.map(([id,label,unit])=>label+'：'+E.format(data.p[id])+unit),...settings.map(([id,label,unit])=>label+'：'+E.format(data.p[id])+unit),'追加項目：'+data.extraItems.length+'項目',...data.result.rows.map(row=>row.label+'：'+E.yen(row.booked)+(row.custom?'〔'+new Map(E.itemTags).get(row.tag)+'〕':'')),...(data.extraItems.some(item=>item.tag==='labor')?['法定福利費の対象作業費合計：'+E.yen(data.result.welfareBase),'法定福利費：'+E.yen(data.result.welfare)]:[]),'復元後の見積金額（税別）：'+E.yen(data.result.total),'諸経費：'+({auto:'自動連動',rounded:'端数調整付き自動連動',manual:'手動固定',linked:'引継掛率で自動連動'}[data.mode]),...linkLines,...fixed.map(r=>r.label+'：'+E.yen(r.booked)+'（手動固定）'),...data.result.rows.filter(r=>data.memos[r.id]).map(r=>r.label+' メモ：'+data.memos[r.id]),'反映後、基本入力の部品代などを変更して再計算できます。'].join('\n');
+  const adoptionLines=data.result.rows.filter(r=>r.adopted!==null&&!data.links[r.id]&&!(r.id==='overhead'&&data.mode==='rounded')).map(r=>
+   r.label+'：'+E.yen(r.booked)+(data.roundedItems?.includes(r.id)?'（端数調整済み）':'（手動固定）'));
+  const settingLines=settings.map(([id,label,unit])=>label+'：'+E.format(data.p[id])+unit+
+   (partsRateIds.includes(id)?'（'+partsRateModeLabel(data.partsRateModes?.[id]??'imported',data.p.parts>0n)+'）':''));
+  $('import-summary').textContent=[...(data.time?['出力日時：'+data.time]:[]),...basic.map(([id,label,unit])=>label+'：'+E.format(data.p[id])+unit),...settingLines,'追加項目：'+data.extraItems.length+'項目',...data.result.rows.map(row=>row.label+'：'+E.yen(row.booked)+(row.custom?'〔'+new Map(E.itemTags).get(row.tag)+'〕':'')),...(data.extraItems.some(item=>item.tag==='labor')?['法定福利費の対象作業費合計：'+E.yen(data.result.welfareBase),'法定福利費：'+E.yen(data.result.welfare)]:[]),'復元後の見積金額（税別）：'+E.yen(data.result.total),'諸経費：'+({auto:'自動連動',rounded:'端数調整付き自動連動',manual:'手動固定',linked:'引継掛率で自動連動'}[data.mode]),...linkLines,...adoptionLines,...data.result.rows.filter(r=>data.memos[r.id]).map(r=>r.label+' メモ：'+data.memos[r.id]),'反映後、基本入力の部品代などを変更して再計算できます。'].join('\n');
   pendingImport=data;$('import-preview').hidden=false;
  }catch(error){$('import-error').textContent=error.message;}
 });
@@ -706,6 +717,7 @@ function restoreConditions(data){
  rowOrder=data.order.slice();syncRowDOM();
  for(const [id] of itemDefinitions()){$('adopt-'+id).value=data.adopted[id]===null?'':E.format(data.adopted[id]);$('memo-'+id).value=data.memos[id];$('detail-'+id).open=false;}
  partsRateModes=data.partsRateModes??{materialsRate:'imported',removalRate:'imported'};
+ roundedItems=new Set(data.roundedItems);
  rateLinks={...data.links};overheadRounded=data.rounded;overheadManual=data.mode==='manual';overheadFixedBasis=null;
  if(data.presentItemIds){
   const present=new Set(data.presentItemIds);
@@ -715,7 +727,7 @@ function restoreConditions(data){
 }
 $('apply-import').addEventListener('click',()=>{
  if(!pendingImport)return;const data=pendingImport;
- restoreConditions(data);resetImport();$('import-notice').textContent='計算条件を反映しました。復元した掛率を保持して再計算します。';$('basic-title').scrollIntoView({block:'start'});catFeedback('copy');
+ restoreConditions(data);resetImport();$('import-notice').textContent='計算条件を反映しました。';$('basic-title').scrollIntoView({block:'start'});catFeedback('copy');
 });
 $('copy-simple').addEventListener('click',async()=>{
  if(invalid)return;finishItemDrag(false);const button=$('copy-simple'),epoch=copyEpoch,revision=updateRevision;button.disabled=true;

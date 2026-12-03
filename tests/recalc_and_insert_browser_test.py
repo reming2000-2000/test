@@ -58,18 +58,15 @@ with sync_playwright() as playwright:
     def order():
         return page.locator('#cost-rows .cost-row').evaluate_all("rows=>rows.map(row=>row.id.slice(4))")
 
-    def snapshot(everything=False, restored=False):
-        return page.evaluate("""([everything, restored])=>{
+    def snapshot(everything=False):
+        return page.evaluate("""everything=>{
             const get = id=>document.getElementById(id);
             const amounts = ids=>ids.map(id=>get(id).textContent);
             const fields = [...document.querySelectorAll('#basic-fields input,#setting-fields input')].map(input=>[input.id,input.value.replaceAll(',','')]);
             const rows = [...document.querySelectorAll('#cost-rows .cost-row')].map(row=>{
                 const id=row.id.slice(4);
-                let mode=row.dataset.adoptionMode;
-                // Individual rounding provenance expires on simple import. Its adopted value stays fixed.
-                if (restored && mode==='rounded' && id!=='overhead') mode='manual';
                 return [
-                    row.getAttribute('aria-label'),row.dataset.itemTag,mode,
+                    row.getAttribute('aria-label'),row.dataset.itemTag,row.dataset.adoptionMode,
                     get('adopt-'+id).value.replaceAll(',',''),get('booked-'+id).textContent,
                     get('custom-amount-'+id)?.value.replaceAll(',',''),get('memo-'+id).value,
                     ...(everything?[get(id==='overhead'?'overhead-mode-label':'adoption-state-'+id).textContent]:[])
@@ -77,7 +74,7 @@ with sync_playwright() as playwright:
             });
             return {fields,rows,amounts:amounts(['subtotal','welfare','grand-total','standard-total']),
                 ...(everything?{warning:!get('overhead-warning').hidden}: {})};
-        }""", [everything, restored])
+        }""", everything)
 
     def copy():
         page.locator('#copy-simple').click()
@@ -232,7 +229,7 @@ with sync_playwright() as playwright:
     expect(page.locator('#round-held-items')).to_contain_text('部品送料・運搬交通費 · 手動固定')
     expect(page.locator('#round-held-items')).to_contain_text('撤去品引取費 · 明細なし・0円固定')
     expect(page.locator('#round-held-items')).to_contain_text('養生・安全対策費 · 取込の0円を固定中')
-    rounded = snapshot(restored=True)
+    rounded = snapshot()
     rounded_copy = copy()
     assert '端数調整あり' in rounded_copy
     restore(rounded_copy)
@@ -301,7 +298,7 @@ with sync_playwright() as playwright:
     expect(page.locator('#add-custom-item')).to_be_visible()
     arranged = snapshot()
     memo = copy()
-    assert '内訳：追加1=' in memo and memo.endswith('追加5=18,000')
+    assert any(line.startswith('内訳：追加1=') and line.endswith('追加5=18,000') for line in memo.splitlines())
     restore(memo)
     assert snapshot() == arranged and copy() == memo
 
