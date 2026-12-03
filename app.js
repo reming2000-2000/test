@@ -263,7 +263,7 @@ function resetWorkflow(){
  finishItemDrag(true,false);window.CompanyImportUI?.reset();editingItems=false;$('item-order-status').textContent='';
  clearAdoptionUndo();roundedItems.clear();$('adjustment-breakdown').open=false;copiedValues.clear();copyEpoch++;settingSources={};
  pendingLinkedRates.clear();
- companyAdoptions=null;clearCompanyRecalcSelection();$('company-recalc').open=false;
+ companyAdoptions=null;clearRecalcSelection();$('company-recalc').open=false;
  $('company-recalc-results').replaceChildren();
 }
 function captureAdoptionState(kind){
@@ -279,7 +279,7 @@ $('undo-round').addEventListener('click',()=>{
  if(!adoptionUndo)return;const saved=adoptionUndo;clearAdoptionUndo();
  for(const [id,value] of Object.entries(saved.adopted))$('adopt-'+id).value=value;
  roundedItems=saved.roundedItems;rateLinks=saved.links;overheadRounded=saved.rounded;overheadManual=saved.manual;overheadFixedBasis=saved.basis;
- companyAdoptions=saved.companyAdoptions;clearCompanyRecalcSelection();
+ companyAdoptions=saved.companyAdoptions;clearRecalcSelection();
  update();for(const [id,open] of Object.entries(saved.details))$('detail-'+id).open=open;
  const recalc=saved.kind==='recalc';
  $('round-notice').textContent=(recalc?'再計算':'端数調整')+'前の採用額・諸経費の連動状態に戻しました。';
@@ -293,8 +293,8 @@ function clearAdoptionOverride(id){
  if(id==='overhead'){overheadManual=false;overheadFixedBasis=null;}
 }
 
-const companyRecalcIds=['materials','removal','protection','overhead'];
-const recalcChoices=E.items.filter(([id])=>companyRecalcIds.includes(id)).map(([id,label])=>{
+const recalcIds=['materials','removal','protection','overhead'];
+const recalcChoices=E.items.filter(([id])=>recalcIds.includes(id)).map(([id,label])=>{
  const input=document.createElement('input');input.type='checkbox';input.dataset.recalcItem=id;
  const caption=document.createElement('small');
  const name=document.createElement('span');name.append(label,caption);
@@ -302,7 +302,7 @@ const recalcChoices=E.items.filter(([id])=>companyRecalcIds.includes(id)).map(([
  $('company-recalc-choices').append(choice);
  return {id,input,caption};
 });
-function clearCompanyRecalcSelection(){for(const {input} of recalcChoices)input.checked=false;}
+function clearRecalcSelection(){for(const {input} of recalcChoices)input.checked=false;}
 function selectedForRecalc(){
  return recalcChoices.filter(({input})=>input.checked&&!input.disabled).map(({id})=>id);
 }
@@ -321,21 +321,22 @@ function previewRow(id,label,before,after){
  }
  return row;
 }
-function renderCompanyRecalc(){
+function renderFixedRecalc(){
  const panel=$('company-recalc');
- panel.hidden=companyAdoptions===null;
- if(panel.hidden)return;
  const rows=new Map(state.rows.map(row=>[row.id,row]));
  let eligible=0;
  for(const {id,input,caption} of recalcChoices){
   const row=rows.get(id),mode=adoptionMode(row);
-  if(mode==='manual')eligible++;
+  const valid=$('adopt-'+id).getAttribute('aria-invalid')!=='true';
+  const fixed=valid&&mode==='manual';
+  if(fixed)eligible++;
   else input.checked=false;
-  input.disabled=invalid||mode!=='manual';
-  caption.textContent=adoptionLabel(row,mode);
+  input.disabled=invalid||!fixed;
+  caption.textContent=valid?adoptionLabel(row,mode):'入力を確認';
  }
+ panel.hidden=!eligible;
+ if(panel.hidden)panel.open=false;
  const ids=selectedForRecalc();
- $('company-recalc-none').hidden=eligible>0;
  $('company-recalc-all').disabled=invalid||!eligible||ids.length===eligible;
  $('company-recalc-confirm').disabled=!ids.length;
  $('company-recalc-cancel').hidden=!recalcChoices.some(({input})=>input.checked);
@@ -349,24 +350,24 @@ function renderCompanyRecalc(){
   row.id,row.label+(released.has(row.id)?'':'（連動分）'),rows.get(row.id).booked,row.booked
  )),previewRow('total','見積総額',state.total,next.total));
 }
-$('company-recalc-choices').addEventListener('change',renderCompanyRecalc);
+$('company-recalc-choices').addEventListener('change',renderFixedRecalc);
 $('company-recalc-all').addEventListener('click',()=>{
  for(const {input} of recalcChoices)if(!input.disabled)input.checked=true;
- renderCompanyRecalc();
+ renderFixedRecalc();
  $('company-recalc-confirm').focus({preventScroll:true});
 });
 $('company-recalc-cancel').addEventListener('click',()=>{
- clearCompanyRecalcSelection();renderCompanyRecalc();
+ clearRecalcSelection();renderFixedRecalc();
  const panel=$('company-recalc');panel.open=false;panel.querySelector('summary').focus();
 });
 $('company-recalc-confirm').addEventListener('click',()=>{
  const ids=selectedForRecalc();
- if(companyAdoptions===null||invalid||!ids.length)return;
+ if(invalid||!ids.length)return;
  finishItemDrag(true,false);
  adoptionUndo=captureAdoptionState('recalc');
  for(const id of ids)clearAdoptionOverride(id);
  if(ids.includes('overhead'))overheadRounded=false;
- clearCompanyRecalcSelection();
+ clearRecalcSelection();
  update();
  $('round-notice').textContent=ids.length+'費目を標準計算に戻しました。';
  $('undo-round').focus({preventScroll:true});
@@ -503,7 +504,7 @@ function update(){
  $('round-held').hidden=true;$('round-held').open=false;$('round-held-items').replaceChildren();
  $('summary-preview').hidden=true;$('image-fallback').hidden=true;$('copy-fallback').hidden=true;$('notice').textContent='';
  if(imageUrl){URL.revokeObjectURL(imageUrl);imageUrl=null;$('export-image').removeAttribute('src');}
- renderItemEditors();renderCompanyRecalc();renderCopyMarks();renderSimplePreview();refreshNavigationHint();
+ renderItemEditors();renderFixedRecalc();renderCopyMarks();renderSimplePreview();refreshNavigationHint();
  $('undo-round').textContent=adoptionUndo?.kind==='recalc'?'再計算前に戻す':'調整前に戻す';
  $('undo-round').hidden=!adoptionUndo;$('undo-round-help').hidden=!adoptionUndo;
  catFeedback(invalid?'error':'typing');

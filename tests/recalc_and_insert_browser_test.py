@@ -88,7 +88,7 @@ with sync_playwright() as playwright:
         page.locator('#check-import').click()
         expect(page.locator('#import-preview')).to_be_visible()
         page.locator('#apply-import').click()
-        expect(page.locator('#company-recalc')).to_be_hidden()
+        assert not page.locator('#company-recalc').evaluate('el=>el.open')
 
     def recalc_open():
         panel = page.locator('#company-recalc')
@@ -166,7 +166,7 @@ with sync_playwright() as playwright:
     confirm_recalc()
     assert all(mode(id) == 'auto' and adopt(id) == '' for id in ['materials', 'removal', 'protection', 'overhead'])
     assert all(mode(id) == 'manual' for id in ['labor', 'shipping', 'custom_1'])
-    expect(page.locator('#company-recalc-none')).to_be_visible()
+    expect(page.locator('#company-recalc')).to_be_hidden()
     page.locator('#undo-round').click()
     assert snapshot(everything=True) == initial
 
@@ -235,6 +235,7 @@ with sync_playwright() as playwright:
     restore(rounded_copy)
     assert snapshot() == rounded and copy() == rounded_copy
     restore(imported_copy)
+    expect(page.locator('#company-recalc')).to_be_visible()
     assert snapshot() == imported
     assert [adopt(id) for id in ['materials', 'removal', 'protection', 'overhead']] == ['32100', '0', '0', '82000']
     assert copy() == imported_copy
