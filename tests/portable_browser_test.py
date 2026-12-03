@@ -66,7 +66,8 @@ with sync_playwright() as p:
  fill('adopt-materials','');assert page.locator('#booked-materials').inner_text()=='85,000円'
  # Settings edit deliberately replaces a linked rate.
  prepare(compact);apply();page.locator('details.settings').evaluate('(el)=>el.open=true')
- fill('materialsRate','7');assert page.locator('#booked-materials').inner_text()=='59,500円'
+ fill('materialsRate','7');page.locator('#materialsRate').press('Tab')
+ assert page.locator('#booked-materials').inner_text()=='59,500円'
  assert page.locator('#link-help-materials').is_hidden()
  # Restore original fixed amounts by unchecking the proportional option.
  prepare(compact,False);apply();assert page.locator('#grand-total').inner_text()==original

@@ -9,6 +9,8 @@ const descriptors=[...basic,...settings];
 let customItems=[],nextCustomId=1;
 let rowOrder=E.defaultOrder(),editingItems=false,itemDrag=null;
 let rateLinks={};
+const linkedRateItems={materialsRate:'materials',removalRate:'removal',protectionRate:'protection',overheadRate:'overhead'};
+const pendingLinkedRates=new Set();
 let adoptionUndo=null,copyEpoch=0,updateRevision=0;
 let roundedItems=new Set(); // Only adoptions written by rounding in this page session.
 let companyAdoptions=null; // Map of untouched import adoptions and whether each has a source line.
@@ -37,7 +39,10 @@ function syncPartsRates(){
  const parsed=E.parse($('parts').value);
  if(parsed.error||parsed.value===0n)return;
  const rates=E.partsRates(parsed.value);
- for(const id of partsRateIds)if(partsRateModes[id]==='auto')$(id).value=E.format(rates[id]);
+ for(const id of partsRateIds)if(partsRateModes[id]==='auto'){
+  pendingLinkedRates.delete(linkedRateItems[id]);
+  $(id).value=E.format(rates[id]);
+ }
 }
 function renderPartsRateModes(){
  const parsed=E.parse($('parts').value),valid=!parsed.error&&parsed.value>0n;
@@ -254,6 +259,7 @@ function clearAdoptionUndo(){adoptionUndo=null;$('undo-round').hidden=true;$('un
 function resetWorkflow(){
  finishItemDrag(true,false);window.CompanyImportUI?.reset();editingItems=false;$('item-order-status').textContent='';
  clearAdoptionUndo();roundedItems.clear();$('adjustment-breakdown').open=false;copiedValues.clear();copyEpoch++;settingSources={};
+ pendingLinkedRates.clear();
  companyAdoptions=null;clearCompanyRecalcSelection();$('company-recalc').open=false;
  $('company-recalc-results').replaceChildren();
 }
@@ -277,7 +283,7 @@ $('undo-round').addEventListener('click',()=>{
  (recalc?$('company-recalc').querySelector('summary'):$('round-standard')).focus({preventScroll:true});
 });
 function clearAdoptionSource(id){
- delete rateLinks[id];roundedItems.delete(id);companyAdoptions?.delete(id);
+ delete rateLinks[id];pendingLinkedRates.delete(id);roundedItems.delete(id);companyAdoptions?.delete(id);
 }
 function clearAdoptionOverride(id){
  clearAdoptionSource(id);$('adopt-'+id).value='';
@@ -386,8 +392,9 @@ function renderSettingChanges(){
   const priceRate=partsRateIds.includes(id),source=priceRate?partsRateModes[id]:settingSources[id];
   if(priceRate&&source==='auto')continue;
   const baseline=priceRate&&rates?rates[id]:E.decimal(E.defaults[id]);
-  if(parsed.value===baseline)continue;
-  lines.push(label+'：'+(priceRate?'規定 ':'初期値 ')+E.format(baseline)+unit+' → '+(source==='imported'?'復元 ':'手動 ')+E.format(parsed.value)+unit);
+  const value=state.p[id];
+  if(value===baseline)continue;
+  lines.push(label+'：'+(priceRate?'規定 ':'初期値 ')+E.format(baseline)+unit+' → '+(source==='imported'?'復元 ':'手動 ')+E.format(value)+unit);
  }
  state.settingChanges=lines;$('setting-changes').hidden=!lines.length;$('setting-change-list').replaceChildren();
  for(const line of lines){const li=document.createElement('li');li.textContent=line;$('setting-change-list').append(li);}
@@ -426,7 +433,11 @@ function update(){
  updateRevision++;
  renderPartsRateModes();
  invalid=false;const p={},adopted={},memos={};
- descriptors.forEach(([id])=>p[id]=read($(id)));
+ descriptors.forEach(([id])=>{
+  const value=read($(id));
+  // Validate drafts immediately while retaining the confirmed rate until the field is left.
+  p[id]=pendingLinkedRates.has(linkedRateItems[id])?state.p[id]:value;
+ });
  const extraInputs=customItems.map(item=>({id:item.id,label:$('custom-name-'+item.id).value.trim()||item.label,amount:read($('custom-amount-'+item.id)),tag:readItemTag(item.id)}));
  itemDefinitions().forEach(([id])=>{
   const input=$('adopt-'+id);
@@ -547,15 +558,18 @@ $('estimate-form').addEventListener('click',event=>{
  if(button)copyRow(button);
 });
 $('estimate-form').addEventListener('submit',e=>e.preventDefault());
+function markSettingManual(id){
+ settingSources[id]='manual';
+ if(partsRateIds.includes(id))partsRateModes[id]='manual';
+}
 $('estimate-form').addEventListener('input',event=>{
  if(event.target.hasAttribute('data-recalc-item'))return;
  finishItemDrag(true,false);clearAdoptionUndo();
- if(settings.some(([id])=>id===event.target.id))settingSources[event.target.id]='manual';
- if(partsRateIds.includes(event.target.id))partsRateModes[event.target.id]='manual';
+ const settingLink=linkedRateItems[event.target.id];
+ if(rateLinks[settingLink])pendingLinkedRates.add(settingLink);
+ else if(settings.some(([id])=>id===event.target.id))markSettingManual(event.target.id);
  if(event.target.id==='parts')syncPartsRates();
  if(event.target.id.startsWith('adopt-'))clearAdoptionSource(event.target.id.slice(6));
- const settingLink={materialsRate:'materials',removalRate:'removal',protectionRate:'protection',overheadRate:'overhead'}[event.target.id];
- if(settingLink&&rateLinks[settingLink])clearAdoptionOverride(settingLink);
  if(event.target.id==='adopt-overhead'){
   overheadManual=event.target.value.normalize('NFKC').trim()!=='';
   overheadFixedBasis=null;
@@ -573,7 +587,22 @@ $('estimate-form').addEventListener('focusin',e=>{
  el.value=before.replaceAll(',','');
  if(start!==null && end!==null)el.setSelectionRange(before.slice(0,start).replaceAll(',','').length,before.slice(0,end).replaceAll(',','').length);
 });
-$('estimate-form').addEventListener('focusout',e=>{const el=e.target;if(!el.dataset.kind)return;const r=E.parse(el.value,el.dataset.kind,el.dataset.optional==='true');if(!r.error && el.value.trim() && r.value!==null)el.value=E.format(r.value);});
+$('estimate-form').addEventListener('focusout',e=>{
+ const el=e.target;if(!el.dataset.kind)return;
+ const item=linkedRateItems[el.id],pending=pendingLinkedRates.has(item);
+ const parsed=E.parse(el.value,el.dataset.kind,pending||el.dataset.optional==='true');
+ if(parsed.error)return;
+ if(pending){
+  const confirmed=state.p[el.id];
+  pendingLinkedRates.delete(item);
+  el.value=E.format(parsed.value??confirmed);
+  if(parsed.value!==null&&parsed.value!==confirmed){
+   markSettingManual(el.id);
+   clearAdoptionOverride(item);
+   update();
+  }
+ }else if(el.value.trim()&&parsed.value!==null)el.value=E.format(parsed.value);
+});
 $('round-standard').addEventListener('click',()=>{
  if(invalid)return;
  const targets=state.rows.filter(row=>row.id!=='parts'&&row.id!=='overhead'&&!rateLinks[row.id]&&(row.adopted===null||roundedItems.has(row.id)));
@@ -731,7 +760,7 @@ window.addEventListener('pageshow',()=>{resetWorkflow();resetCustomItems();descr
 update();
 window.CompanyImportUI.init({
  context:()=>{
-  const values={};for(const [id,, ,kind] of settings){const parsed=E.parse($(id).value,kind);if(parsed.error)throw Error('CATの標準設定を確認してください');values[id]=parsed.value;}
+  const values={};for(const [id,, ,kind] of settings){const parsed=E.parse($(id).value,kind);if(parsed.error)throw Error('CATの標準設定を確認してください');values[id]=state.p[id];}
   return {settings:values,autoRates:Object.fromEntries(partsRateIds.map(id=>[id,partsRateModes[id]==='auto']))};
  },
  hasInput:()=>invalid||overheadRounded||customItems.length>0||Object.keys(settingSources).length>0||
