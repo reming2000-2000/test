@@ -182,13 +182,25 @@
   if(count.error)return null;
   return {value:count.value,basis:'原価行の備考 '+E.format(count.value)+formula[2]+'×'+formula[3]};
  }
- function memoWorkerEvidence(memo,fromCost=false){
+ function dayEvidence(days,headcount,unit){
+  const value=days*headcount/E.SCALE;
+  return {value,headcount,basis:E.format(days)+'日×'+E.format(headcount)+unit+'＝'+E.format(value)+'人工'};
+ }
+ function memoWorkerEvidence(memo,fromCost,headcount){
   if(fromCost){
    if(!/\d\s*(?:日|名|人)/.test(memo))return [];
    const costEvidence=costWorkerEvidence(memo);
    if(costEvidence)return [costEvidence];
   }
   if(memo.length>2000||/または|もしくは|別案|未定|要確認|\d\s*(?:日|名|人)?\s*[~〜～]\s*\d|(?:\d|名|人)\s*[+\-−×*/]\s*\d/.test(memo))return null;
+  // Only a standalone duration such as 作業日数：2日 or 2日間 can complete a headcount.
+  if(headcount!==undefined){
+   const duration=/^(作業日数\s*:?\s*)?(\d+(?:\.\d+)?)\s*日(間)?$/.exec(memo);
+   if(duration&&(duration[1]||duration[3])){
+    const days=E.parse(duration[2],'decimal');
+    return days.error?null:[dayEvidence(days.value,headcount,'人')];
+   }
+  }
   const formulas=[...memo.matchAll(/(?<![\d.,+−-])(\d+(?:\.\d+)?)\s*日\s*[x×*]\s*(\d+(?:\.\d+)?)(?![\d.,])\s*(名|人(?![工日])|(?![名人]))(?!\s*[+\-−×x*/])/gi)];
   if(formulas.length>1)return null;
   const evidence=[];
@@ -200,8 +212,7 @@
   for(const match of formulas){
    const days=E.parse(match[1],'decimal'),people=E.parse(match[2],'decimal');
    if(days.error||people.error)return null;
-   const value=days.value*people.value/E.SCALE;
-   evidence.push({value,basis:E.format(days.value)+'日×'+E.format(people.value)+(match[3]?.trim()||'')+'＝'+E.format(value)+'人工'});
+   evidence.push(dayEvidence(days.value,people.value,match[3]?.trim()||''));
   }
   return evidence;
  }
@@ -232,10 +243,10 @@
   if(prefix)labels.add(prefix[1]==='平日'?'weekday':'holiday');
   if(labels.size>1||marked.length&&!prefix)return unclear;
   const [day]=labels;
-  const single=/^(?:平日|休日)?([\d,.]+)人(?:[×x*]([\d,.]+)円?(?:[+−-]([\d,.]+))?)?$/i.exec(note);
+  const single=/^(?:平日|休日)?([\d,.]+)人[×x*]([\d,.]+)円?(?:[+−-]([\d,.]+))?$/i.exec(note);
   if(!single)return {day};
   const count=E.parse(single[1],'decimal');
-  const uncertainMultiplier=single[2]&&!day&&!/[,円]/.test(note);
+  const uncertainMultiplier=!day&&!/[,円]/.test(note);
   if(count.error||uncertainMultiplier||[single[2],single[3]].some(n=>n!==undefined&&amount(n)===null))return {day,error:true};
   return {day,evidence:{value:count.value,basis:note}};
  }
@@ -250,23 +261,32 @@
   if(days.some(entry=>entry.ambiguous))return manual('作業区分を確認して平日・休日に振り分けてください。');
   let sum=0n,weekday=0n;const bases=[];
   for(const [i,item] of labor.entries()){
-   const typed=days[i],evidence=[];
+   const typed=days[i],evidence=[],unit=compact(item.unit);
+   let headcount;
    if(typed.error)return manual('作業人員の表記を確認してください。');
-   if(/^(人工|人日|人|名)$/.test(compact(item.unit))&&norm(item.quantity)){
+   if(/^(人工|人日|人|名)$/.test(unit)&&norm(item.quantity)){
     const parsed=E.parse(item.quantity,'decimal');
     if(parsed.error)return manual('人工の表記を確認して入力してください。');
-    evidence.push({value:parsed.value,basis:E.format(parsed.value)+'人工'});
+    if(unit==='人'||unit==='名')headcount=parsed.value;
+    else evidence.push({value:parsed.value,basis:E.format(parsed.value)+'人工'});
    }
-   const saleEvidence=typed.evidence?.basis===compact(item.memo)?[typed.evidence]:memoWorkerEvidence(norm(item.memo));
+   const saleEvidence=typed.evidence?.basis===compact(item.memo)?[typed.evidence]:memoWorkerEvidence(norm(item.memo),false,headcount);
    if(!saleEvidence)return manual('作業人員を確認して入力してください。');
    evidence.push(...saleEvidence);
    const hasSaleEvidence=evidence.length>0;
    for(const note of item.costNotes??[]){
-    const costEvidence=typed.evidence?.basis===compact(note)?[typed.evidence]:memoWorkerEvidence(norm(note),true);
+    const costEvidence=typed.evidence?.basis===compact(note)?[typed.evidence]:memoWorkerEvidence(norm(note),true,headcount);
     if(!costEvidence)return manual('原価行の備考に複数の解釈があります。作業人員を確認して入力してください。');
     evidence.push(...costEvidence);
    }
-   if(!evidence.length)return manual('数量・備考から確定できません。作業人員を入力してください。');
+   if(!evidence.length)return manual(headcount===undefined?'数量・備考から確定できません。作業人員を入力してください。':
+    '人数だけでは人工を確定できません。作業人員（人工）を入力してください。');
+   // Compare the people in each day calculation separately from the resulting person-days.
+   for(const entry of evidence){
+    if(entry.headcount===undefined)continue;
+    headcount??=entry.headcount;
+    if(headcount!==entry.headcount)return manual('人数の記載が一致しません。作業人員（人工）を確認して入力してください。');
+   }
    if(evidence.some(entry=>entry.value!==evidence[0].value))return manual('作業人員の表記が一致しません。確認して入力してください。');
    sum+=evidence[0].value;
    weekday+=typed.weekday??(typed.day==='weekday'?evidence[0].value:0n);

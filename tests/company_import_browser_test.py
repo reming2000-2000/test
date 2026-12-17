@@ -153,6 +153,26 @@ with sync_playwright() as p:
  fill('company-workers','不明');expect(page.locator('#company-apply')).to_be_disabled()
  fill('company-workers','1');apply();assert main()=='67,462円'
  expect(page.locator('#booked-overhead')).to_have_text('0円');expect(page.locator('#booked-removal')).to_have_text('0円')
+ # Headcount alone or conflicting evidence must block application until reviewed.
+ labor='品名\t数量\t単位\t売価金額\t備考\n交換作業費\t3\t{}\t270000\t{}'
+ for unit,memo in [('人',''),('名',''),('人','2日×4名'),('人工','2日×3名')]:
+  paste(labor.format(unit,memo))
+  expect(page.locator('#company-workers')).to_be_visible()
+  expect(page.locator('#company-workers')).to_have_value('')
+  expect(page.locator('#company-apply')).to_be_disabled()
+  expect(page.locator('#workers')).to_have_value('1')
+ fill('company-workers','6');apply()
+ expect(page.locator('#workers')).to_have_value('6')
+ expect(page.locator('#booked-labor')).to_have_text('270,000円')
+ page.locator('#reset').click()
+ paste(labor.format('人','2日×3名'))
+ expect(page.locator('#company-workers-help')).to_have_text('2日×3名＝6人工')
+ apply()
+ expect(page.locator('#workers')).to_have_value('6')
+ expect(page.locator('#standard-labor')).to_have_text('348,000円')
+ expect(page.locator('#labor-cost')).to_have_text('216,000円')
+ expect(page.locator('#booked-labor')).to_have_text('270,000円')
+ expect(page.locator('#adoption-state-labor')).to_have_text('取込額を固定中')
  # The mixed format creates no false reviews, but preserves a real 0-yen part.
  page.locator('#reset').click()
  paste(MIXED_SAMPLE,clipboard=True)

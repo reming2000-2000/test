@@ -33,6 +33,34 @@ const flat=C.parse(header+'\n1\tFREE部品\t架空A\t2\t個\t100\t200\t50\t9,999
 assert.equal(flat.items[0].amount,v('200'));assert.equal(C.workersHint(flat).value,'1.5');
 assert.equal(C.workersHint(C.parse(header+'\n1\t経費\t交換作業費\t1\t式\t58000\t58000\t36000\t')).value,'');
 const labor=(memo,quantity='1',unit='式')=>C.parse([header,['1','経費','交換作業費',quantity,unit,'58000','58000','36000',memo].join('\t')].join('\n'));
+// A headcount checks the people in days × people, never the resulting person-days.
+for(const unit of ['人工','人日']){
+ assert.equal(C.workersHint(labor('','6',unit)).value,'6');
+ assert.equal(C.workersHint(labor('2日×3名','6',unit)).value,'6');
+ assert.equal(C.workersHint(labor('2日×3名','3',unit)).value,'');
+}
+for(const unit of ['人','名']){
+ const source=memo=>labor(memo,'3',unit);
+ for(const memo of ['','3人','平日3人','4月2日','工期2日間の予定','2日×4名','3日×1名','2日×3名＝5人工']){
+  const doc=source(memo);
+  assert.equal(C.workersHint(doc).value,'',unit+memo);
+  assert.ok(C.plan(doc).errors.some(error=>error.includes('作業人員')));
+ }
+ assert.equal(C.workersHint(source('2日×3名')).value,'6');
+ assert.equal(C.workersHint(source('作業日数：2日')).value,'6');
+ assert.equal(C.workersHint(source('2日間')).value,'6');
+ assert.equal(C.workersHint(source('１.５日 × ３人')).value,'4.5');
+ assert.equal(C.workersHint(source('6人工')).value,'6');
+ const manual=C.plan(source(''),{},{workers:'6'});
+ assert.deepEqual(manual.errors,[]);
+ assert.equal(manual.result.laborCost,v('216000'));
+ assert.equal(manual.data.adopted.labor,v('58000'));
+}
+const withCost=(memo,note)=>C.parse('品名\t数量\t単位\t売価金額\t備考\n交換作業費\t3\t人\t270000\t'+memo+'\n原価\t\t\t180000\t'+note);
+assert.equal(C.workersHint(withCost('','2日×3名')).value,'6');
+assert.equal(C.workersHint(withCost('作業日数：2日','7人工')).value,'');
+assert.equal(C.workersHint(withCost('6人工','3日×2名')).value,'');
+assert.equal(C.workersHint(withCost('2日×3名','7人工')).value,'');
 assert.equal(C.workersHint(labor('１３日 × ３名＝39人工','39','人工')).reason,'13日×3名＝39人工');
 assert.equal(C.workersHint(labor('作業員39人日')).value,'39');
 for(const input of [labor('13日×3名＝40人工'),labor('13日×3名','40','人工'),labor('13日×3名または13日×2名'),labor('13〜15日×3名'),labor('13日×3名 + 2日×2名'),labor('根拠記載なし')]){

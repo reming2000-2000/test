@@ -110,6 +110,19 @@ for(const price of [50000,58000,60000]){
 console.log('PASS: 休日互換・平日・混合・非表示人員・小数・補正・諸経費4モード・旧単価・新メモ往復と不正拒否');
 
 const table=(...rows)=>C.parse(['品名\t数量\t単位\t売価金額\t算定根拠',...rows].join('\n'));
+// Read CAT's actual copy strings even when the quantity is given in people.
+for(const source of [h,w,s]){
+ const work=source.work;
+ const doc=table('交換作業費\t'+E.format(work.workers)+'\t人\t270000\t'+basis(source,'labor'));
+ const plan=C.plan(doc);
+ assert.deepEqual(plan.errors,[]);
+ assert.deepEqual(plan.result.work,work);
+ assert.equal(plan.data.adopted.labor,v(270000));
+}
+const labeled=C.plan(table('交換作業費\t5\t名\t270000\t休日5人×58,000'),{},{workMode:'weekday'});
+assert.deepEqual(labeled.errors,[]);
+assert.equal(labeled.result.work.mode,'holiday');
+assert.equal(labeled.result.work.labor,v(290000));
 const both=table('平日交換作業費\t3\t人工\t155000\t','交換作業費（休日）\t2\t人工\t115000\t');
 const typed=table('交換作業費\t5\t人工\t270000\t平日3人×50,000+休日2人×58,000+4,000');
 for(const source of [both,typed]){
