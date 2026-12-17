@@ -9,7 +9,8 @@
 <meta name="application-name" content="CAT">
 <meta name="apple-mobile-web-app-title" content="CAT">
 <meta name="theme-color" content="#245b86">
-<title>CAT</title><link rel="stylesheet" href="styles.css?v=27"><script src="calc.js?v=19" defer></script><script src="portable.js?v=6" defer></script><script src="company-import.js?v=4" defer></script><script src="company-import-ui.js?v=3" defer></script><script src="app.js?v=31" defer></script>
+<title>CAT</title><link rel="stylesheet" href="styles.css?v=29"><script src="calc.js?v=20" defer></script><script src="portable.js?v=7" defer></script><script src="company-import.js?v=5" defer></script><script src="company-import-ui.js?v=4" defer></script>
+<script src="work-modes.js?v=1" defer></script><script src="app.js?v=32" defer></script>
 <link rel="stylesheet" href="cat.css?v=1"><script src="cat.js?v=3" defer></script>
 </head>
 <body>
@@ -18,7 +19,28 @@
  <button id="cat-toggle" class="cat-toggle" type="button" title="猫を休ませる" aria-label="猫を休ませる" aria-expanded="true" aria-controls="cat-content">☾</button>
 </aside></div></header>
 <main class="wrap">
-<div class="page-heading"><div><h1>CAT</h1><p class="app-fullname">Calculation Assistant Tool</p><p class="muted">条件を入力すると自動計算。必要な費目だけ金額を調整できます。</p></div><button id="reset" class="button secondary">すべてリセット</button></div>
+<div class="page-heading"><div><h1>CAT</h1><p class="app-fullname">Calculation Assistant Tool</p></div><button id="reset" class="button secondary">すべてリセット</button></div>
+<div id="work-modes" hidden>
+ <div class="mode-bar">
+  <span id="work-mode-label">作業モード</span>
+  <div class="mode-switch" role="radiogroup" aria-labelledby="work-mode-label">
+   <label>
+    <input type="radio" name="work-mode" value="weekday" autocomplete="off" aria-controls="basic-fields">
+    <span><svg viewBox="0 0 24 24" aria-hidden="true"><g><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18m-13 5 2.5 2.5L16 13"/></g></svg>平日</span>
+   </label>
+   <label>
+    <input type="radio" name="work-mode" value="holiday" autocomplete="off" aria-controls="basic-fields" checked>
+    <span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4.5"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg>休日</span>
+   </label>
+   <label>
+    <input type="radio" name="work-mode" value="mixed" autocomplete="off" aria-controls="basic-fields">
+    <span><svg viewBox="0 0 24 24" aria-hidden="true"><g><path d="M5 16H4a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2M6 2v4m6-4v4"/><rect x="7.5" y="9" width="14.5" height="12.5" rx="2.5"/><path d="M11.5 7v4m6.5-4v4M8 14h14"/></g></svg>平日休日混合</span>
+   </label>
+  </div>
+  <p id="work-mode-guide"></p>
+ </div>
+</div>
+<div id="estimate">
 <div class="privacy-note"><span aria-hidden="true">◈</span> 入力内容は保存・送信されません。再読み込みで消去されます。<br class="mobile-only">残す場合は、計算後に画像保存またはテキストコピーを選んでください。</div>
 <details id="import-panel" class="panel import-panel"><summary>簡易版から計算条件を読み込む</summary>
  <p class="field-guide">以前コピーした簡易版を貼り付け、内容を確認して反映します。現在の入力は置き換わります。</p>
@@ -39,10 +61,14 @@
    <h3>費目別の集計</h3>
    <dl id="company-aggregates" class="company-aggregates"></dl>
    <div id="company-worker-fields" class="company-worker-fields" hidden>
-    <p>作業人員 <strong id="company-workers-help"></strong></p>
+    <p><span id="company-work-mode"></span>作業人員 <strong id="company-workers-help"></strong></p>
     <details id="company-worker-edit" class="inline-help">
      <summary id="company-worker-toggle">作業人員を変更</summary>
-     <label class="input-label" for="company-workers">作業人員（人工）</label>
+     <div id="company-weekday-field" hidden>
+      <label class="input-label" for="company-weekday-workers">平日作業人員（人工）</label>
+      <input id="company-weekday-workers" type="text" inputmode="decimal" autocomplete="off" aria-describedby="company-workers-help">
+     </div>
+     <label id="company-worker-label" class="input-label" for="company-workers">作業人員（人工）</label>
      <input id="company-workers" type="text" inputmode="decimal" autocomplete="off" aria-describedby="company-workers-help">
     </details>
    </div>
@@ -66,8 +92,8 @@
  <p id="company-notice" class="notice" role="status" tabindex="-1"></p>
 </details>
 <form id="estimate-form" autocomplete="off" novalidate>
-<section class="panel" aria-labelledby="basic-title"><div class="section-heading"><h2 id="basic-title"><span class="step">01</span>基本入力</h2><span class="muted small">金額は税別</span></div><div id="basic-fields" class="basic-grid"></div><p class="field-guide">Enter／次へで入力欄を移動できます。作業人員は交換作業費と送料に共通です。1.5人など、小数も入力できます。</p></section>
-<details class="settings panel"><summary>標準設定 <span>掛率・単価を調整</span></summary><div id="setting-fields" class="settings-grid"></div><div class="parts-rate-toolbar"><p>消耗資材費率・撤去品引取費率は部品代に連動します。手入力した率は保持します。簡易版は保存した掛率の状態を引き継ぎます。</p><button id="reset-parts-rates" type="button" class="button secondary" hidden>2項目を部品代に連動させる</button></div><details id="cost-help" class="inline-help"><summary>参考原価の計算方法・入力できる桁数</summary><p>交換作業費の参考原価は作業人員×36,000円。法定福利費の参考原価は計上額×0.66。消耗資材費・撤去品引取費・養生・安全対策費・諸経費は見積計上額×62％（利益率38％）です。</p><p>法定福利費とすべての参考原価は1円未満切り捨て。参考原価は確認用で、合計へ加算しません。交換作業費が参考原価を下回ると注意を表示しますが、計算・コピー・出力は続けられます。</p><p>金額は小数2桁、作業人員・率は小数3桁まで入力できます。</p></details></details>
+<section class="panel" aria-labelledby="basic-title"><div class="section-heading"><h2 id="basic-title"><span class="step">01</span>基本入力</h2><span class="muted small">金額は税別</span></div><div id="basic-fields" class="basic-grid"></div><p class="field-guide">Enter／次へで入力欄を移動できます。作業人員は1.5人などの小数も入力できます。交通費と参考原価には合計人員を使います。</p></section>
+<details class="settings panel"><summary>標準設定 <span>掛率・単価を調整</span></summary><div id="setting-fields" class="settings-grid"></div><div class="parts-rate-toolbar"><p>消耗資材費率・撤去品引取費率は部品代に連動します。手入力した率は保持します。簡易版は保存した掛率の状態を引き継ぎます。</p><button id="reset-parts-rates" type="button" class="button secondary" hidden>2項目を部品代に連動させる</button></div><details id="cost-help" class="inline-help"><summary>参考原価の計算方法・入力できる桁数</summary><p>交換作業費の参考原価は合計作業人員×36,000円。法定福利費の参考原価は計上額×0.66。消耗資材費・撤去品引取費・養生・安全対策費・諸経費は見積計上額×62％（利益率38％）です。</p><p>法定福利費とすべての参考原価は1円未満切り捨て。参考原価は確認用で、合計へ加算しません。交換作業費が参考原価を下回ると注意を表示しますが、計算・コピー・出力は続けられます。</p><p>金額は小数2桁、作業人員・率は小数3桁まで入力できます。</p></details></details>
 <details id="company-recalc" class="panel company-recalc" hidden>
  <summary>固定額を標準計算に戻す</summary>
  <fieldset class="recalc-fieldset">
@@ -126,7 +152,7 @@
    <tr><th scope="row">1tトラック</th><td>7,000円</td><td>5,000円</td></tr>
    <tr><th scope="row">2tトラック</th><td>10,000円</td><td>8,000円</td></tr>
   </tbody></table>
-  <p>基本価格を個別協議で決める場合の見積目安は、サービスセンター価格の1.5倍です。現在のCATの送料は「作業人員×作業員交通費単価＋部品送料」で計算します。</p>
+  <p>基本価格を個別協議で決める場合の見積目安は、サービスセンター価格の1.5倍です。現在のCATの送料は「合計作業人員×作業員交通費単価＋部品送料」で計算します。</p>
   <h4>運搬交通費・部品梱包送料</h4>
   <table><thead><tr><th scope="col">区分</th><th scope="col">目安（税別）</th></tr></thead><tbody>
    <tr><th scope="row">4tユニック・大物機械品</th><td>135,000円／台</td></tr>
@@ -170,7 +196,8 @@
 </section>
 <section class="panel" aria-labelledby="changes-title"><div class="section-heading"><h2 id="changes-title"><span class="step">03</span>標準から変更した項目</h2><span id="change-count" class="tag"></span></div><p id="review-guide" class="review-guide" hidden>赤枠：標準との差が1％以上、かつ差額100円以上（標準額100万円以上は1,000円以上）。</p><div id="setting-changes" class="setting-changes" hidden><h3>標準設定の変更</h3><ul id="setting-change-list"></ul></div><div id="changes"></div></section>
 <section class="panel export-panel" aria-labelledby="export-title"><div class="section-heading"><div><h2 id="export-title"><span class="step">04</span>結果を持ち出す</h2><p class="muted small">条件・内訳・補正理由をまとめた確認シートを生成します。</p></div></div><div class="export-actions"><button id="save-image" class="button primary">画像として保存 <span>PNG ↓</span></button><button id="copy-text" class="button secondary">結果をテキストでコピー</button><button id="copy-simple" class="button secondary">簡易版をコピー</button><button id="preview" class="text-button">保存用サマリーを確認</button></div><p class="field-guide">簡易版は掛率・採用額・メモを短くまとめます。後日、画面上部に貼り付けると同じ条件で再計算できます。</p><details id="simple-preview" class="simple-preview"><summary>簡易コピーの内容を確認</summary><pre id="simple-text"></pre></details><div id="summary-preview" hidden><h3>見積計算結果の確認シート</h3><pre id="summary-text"></pre></div><div id="image-fallback" hidden><p>保存が始まらない場合は、画像を長押しするか、下のリンクから保存してください。</p><a id="image-link" download>PNG画像をダウンロード</a><img id="export-image" alt="見積計算結果の確認シート"></div><div id="copy-fallback" hidden><label for="copy-area">コピーできない場合は、以下を選択してコピーしてください。</label><textarea id="copy-area" readonly rows="14"></textarea></div><p id="notice" role="status" class="notice"></p></section>
-<footer><span class="footer-product">CAT <small id="app-version">v1.9.0</small></span><span>計算はブラウザ内で完結 · 保存はあなたの操作で</span></footer>
+</div>
+<footer><span class="footer-product">CAT 2 開発版 <small id="app-version">v1.9.0</small> ベース</span><span>計算はブラウザ内で完結 · 保存はあなたの操作で</span></footer>
 </main>
 
 </body></html>

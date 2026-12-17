@@ -10,6 +10,7 @@
  const rateModeCodes={auto:'自',manual:'手',imported:'復'};
  const rateModesByCode=Object.fromEntries(Object.entries(rateModeCodes).map(([mode,code])=>[code,mode]));
  function encodeV1(s,time,mode,rounded,links={}){
+  if(s.p.workMode!==undefined&&(s.p.workMode!=='holiday'||s.p.weekdayLaborPrice!==E.decimal(E.defaults.weekdayLaborPrice)))throw Error('この作業条件は旧形式に保存できません。');
   const lines=[start,'出力日時：'+time,'【基本条件】'];
   fields.forEach(([id,label,unit],i)=>{if(i===3)lines.push('【掛率・単価】');lines.push(label+'：'+E.format(s.p[id])+unit);});
   lines.push('【採用額・メモ】');
@@ -27,7 +28,7 @@
   if(s.extraItems.length>100||text.length>50000)throw Error('簡易版は追加100項目・50,000文字までです。');
   return text;
  }
- function decodeV1(text){
+ function decodeV1(text,workMode){
   // decode() checks the pasted length. Expanded compact data can be longer internally.
   const lines=text.replace(/\r\n?/g,'\n').split('\n').map(line=>line.trim());
   const begin=lines.indexOf(start),finish=lines.indexOf(end);
@@ -43,16 +44,30 @@
    entries.set(key,value);
   }
   function take(key,optional=false){if(!entries.has(key)){if(optional)return undefined;throw Error('項目が不足しています：'+key);}const value=entries.get(key);entries.delete(key);return value;}
-  function amount(value,key,precise=false){
+  function amount(value,key,kind='input'){
    const s=value.replace(/円$/,'');if(!s||s.length>40)throw Error(key+'の数値を確認してください。');
-   if(!precise){const p=E.parse(s);if(p.error)throw Error(key+'：'+p.error);return p.value;}
+   if(kind==='input'){const p=E.parse(s);if(p.error)throw Error(key+'：'+p.error);return p.value;}
    if(!/^\d{1,3}(?:,\d{3})*(?:\.\d{1,12})?$|^\d+(?:\.\d{1,12})?$/.test(s))throw Error(key+'の金額を確認してください。');
-   const v=E.decimal(s.replaceAll(',',''));if(v>1000000000000000000n*E.SCALE)throw Error(key+'が上限を超えています。');return v;
+   const v=E.decimal(s.replaceAll(',',''));
+   // A computed total can exceed the input limit even with valid counts and prices.
+   // Only CAT 2 outputs checked against the exact recalculation below use this path.
+   if(kind!=='computed'&&v>1000000000000000000n*E.SCALE)throw Error(key+'が上限を超えています。');
+   return v;
   }
   function quoted(value,key,max){let s;try{s=JSON.parse(value);}catch{throw Error(key+'の引用符を確認してください。');}if(typeof s!=='string'||!s.length||s.length>max||/[\r\n]/.test(s))throw Error(key+'は改行なしの1〜'+max+'文字で指定してください。');return s;}
   const time=take('出力日時',true);if(time!==undefined&&(!time||time.length>100))throw Error('出力日時を確認してください。');
-  const p={};
-  for(const [id,label,unit,kind] of fields){const raw=take(label);if(!raw.endsWith(unit))throw Error(label+'の単位を確認してください。');const parsed=E.parse(raw.slice(0,-unit.length),kind);if(parsed.error)throw Error(label+'：'+parsed.error);p[id]=parsed.value;}
+  // CAT 1 stored the actual price, including manual overrides, in laborPrice.
+  const p=workMode?{workMode}:{weekdayWorkers:0n,weekdayLaborPrice:E.decimal(E.defaults.weekdayLaborPrice)};
+  const inputs=workMode?[...fields,['weekdayWorkers','平日作業人員','人','decimal'],['weekdayLaborPrice','平日作業単価','円／人','money']]:fields;
+  for(const [id,label,unit,kind] of inputs){
+   const raw=take(label);
+   if(!raw.endsWith(unit))throw Error(label+'の単位を確認してください。');
+   const parsed=E.parse(raw.slice(0,-unit.length),kind);
+   if(parsed.error)throw Error(label+'：'+parsed.error);
+   p[id]=parsed.value;
+  }
+  const workerError=E.workersError(p.weekdayWorkers+p.workers);
+  if(workerError)throw Error(workerError);
   const extraItems=[],names=new Map(E.items);
   for(let i=1;i<=100;i++){
    const key='追加'+i,raw=take(key+' 名称',true);if(raw===undefined)break;
@@ -60,15 +75,16 @@
    if(!tag)throw Error('費目タグを確認してください。');
    extraItems.push({id,label:quoted(raw,key+' 名称',40),amount:amount(take(key+' 金額'),key),tag});names.set(id,key);
   }
+  const outputKind=workMode?'computed':'precise';
   const adopted={},memos={},links={};
   for(const [id,name] of names){
-   const raw=take('採用 '+name);adopted[id]=raw==='標準'?null:amount(raw,name,true);
+   const raw=take('採用 '+name);adopted[id]=raw==='標準'?null:amount(raw,name,outputKind);
    const memo=take('メモ '+name,true);memos[id]=memo===undefined?'':quoted(memo,'メモ '+name,100);
    const link=take('引継 '+name,true);
    if(link!==undefined){
     if(!linkedIds.includes(id))throw Error('この項目は掛率連動に対応していません。');
     const pieces=link.split('/');if(pieces.length!==2)throw Error('引継率の書式を確認してください。');
-    const numerator=amount(pieces[0],name,true),base=amount(pieces[1],name,true);
+    const numerator=amount(pieces[0],name,'precise'),base=amount(pieces[1],name,'precise');
     if(base===0n||adopted[id]===null)throw Error('引継率の基準額を確認してください。');
     links[id]={amount:numerator,base};
    }
@@ -76,7 +92,7 @@
   const modeName=take('諸経費連動'),mode=Object.keys(modes).find(key=>modes[key]===modeName);
   const rounding=take('端数調整');if(!mode||!['あり','なし'].includes(rounding))throw Error('諸経費の連動設定を確認してください。');
   if((mode==='linked')!==!!links.overhead||(mode==='rounded'&&rounding!=='あり'))throw Error('諸経費の連動設定に矛盾があります。');
-  const total=amount(take('見積金額（税別）'),'見積金額',true);
+  const total=amount(take('見積金額（税別）'),'見積金額',outputKind);
   const orderRaw=take('表示順',true),byName=new Map([...names].map(([id,name])=>[name,id]));
   const order=orderRaw===undefined?E.defaultOrder(extraItems):orderRaw.split('／').map(name=>byName.get(name));
   if(entries.size)throw Error('未対応の項目があります：'+entries.keys().next().value);
@@ -130,11 +146,36 @@
   for(const ch of text){if(ch==='／'&&!quoted){entries.push(current);current='';continue;}current+=ch;if(escaped){escaped=false;continue;}if(ch==='\\'&&quoted){escaped=true;continue;}if(ch==='"')quoted=!quoted;}
   if(quoted)throw Error('メモの引用符を確認してください。');entries.push(current);return entries;
  }
+ // The labels, including both labels at zero, identify the mode without guessing from prices.
+ function compactWork(p){
+  if(p.workMode===undefined)return {people:E.format(p.workers)+'人',prices:'作業'+E.yen(p.laborPrice)+'／人'};
+  const work=E.workBreakdown(p);
+  const people=work.lines.map(day=>E.workModes[day.id]+E.format(day.count)+'人').join('・');
+  const prices=E.workDays.map(day=>E.workModes[day.id]+E.yen(p[day.price])+'／人').join('・');
+  return {people,prices};
+ }
+ function parseWork(people,line){
+  const legacy=/^([\d,.]+)人$/.exec(people);
+  if(legacy){
+   const prices=/^単価：作業([\d,.]+)円／人・運搬([\d,.]+)円／人$/.exec(line);
+   if(prices)return {holiday:legacy[1],holidayPrice:prices[1],shipping:prices[2]};
+  }else{
+   const counts=/^(?:平日([\d,.]+)人(?:・休日([\d,.]+)人)?|休日([\d,.]+)人)$/.exec(people);
+   const prices=/^単価：平日([\d,.]+)円／人・休日([\d,.]+)円／人・運搬([\d,.]+)円／人$/.exec(line);
+   if(counts&&prices)return {
+    mode:counts[2]?'mixed':counts[1]?'weekday':'holiday',
+    weekday:counts[1]??'0',holiday:counts[2]??counts[3]??'0',
+    weekdayPrice:prices[1],holidayPrice:prices[2],shipping:prices[3]
+   };
+  }
+  throw Error('作業区分・人員と単価の書式を確認してください。');
+ }
  // Keep the time argument for existing callers; compact copies omit timestamps.
  function encode(s,_time,mode,rounded,links={},calculationState){
-  const fmt=E.format,lines=[`見積${fmt(s.total)}円（税別）｜部品${fmt(s.p.parts)}円・${fmt(s.p.workers)}人・部品送料${fmt(s.p.shipping)}円`,
+  const {people,prices}=compactWork(s.p);
+  const fmt=E.format,lines=[`見積${fmt(s.total)}円（税別）｜部品${fmt(s.p.parts)}円・${people}・部品送料${fmt(s.p.shipping)}円`,
    `掛率：資材${fmt(s.p.materialsRate)}%／撤去${fmt(s.p.removalRate)}%／養生${fmt(s.p.protectionRate)}%／諸経費${fmt(s.p.overheadRate)}%／福利${fmt(s.p.welfareRate)}%`,
-   `単価：作業${fmt(s.p.laborPrice)}円／人・運搬${fmt(s.p.workerShipping)}円／人`];
+   `単価：${prices}・運搬${fmt(s.p.workerShipping)}円／人`];
   const names={...shortNames};const extrasById=new Map(s.extraItems.map(item=>[item.id,item]));
   const orderedExtras=s.rows.filter(row=>extrasById.has(row.id)).map(row=>extrasById.get(row.id));
   orderedExtras.forEach((item,i)=>names[item.id]='追加'+(i+1));
@@ -163,14 +204,15 @@
   if(typeof text!=='string'||text.length>50000)throw Error('簡易版は50,000文字以内で貼り付けてください。');
   const lines=memoLines(text);
   if(lines.includes(start))return decodeV1(text);
-  const header=/^見積([\d,.]+)円（税別）｜部品([\d,.]+)円・([\d,.]+)人・部品送料([\d,.]+)円(?:｜(.+))?$/.exec(lines[0]||'');
+  const header=/^見積([\d,.]+)円（税別）｜部品([\d,.]+)円・([^｜]+)・部品送料([\d,.]+)円(?:｜(.+))?$/.exec(lines[0]||'');
   const rates=/^掛率：資材([\d,.]+)%／撤去([\d,.]+)%／養生([\d,.]+)%／諸経費([\d,.]+)%／福利([\d,.]+)%$/.exec(lines[1]||'');
-  const prices=/^単価：作業([\d,.]+)円／人・運搬([\d,.]+)円／人$/.exec(lines[2]||'');
   const overhead=/^諸経費(標準|[\d,.]+)（(自動|端数自動|手動|引継率)）｜端数調整(あり|なし)｜その他は標準(?:｜メモ：("(?:\\.|[^"\\])*"))?$/.exec(lines[4]||'');
-  if(!header||!rates||!prices||!overhead||!lines[3]?.startsWith('採用：'))throw Error('簡易コピー全文（見積金額から最後の行まで）を貼り付けてください。');
+  if(!header||!rates||!overhead||!lines[3]?.startsWith('採用：'))throw Error('簡易コピー全文（見積金額から最後の行まで）を貼り付けてください。');
+  const work=parseWork(header[3],lines[2]);
   const names=Object.fromEntries(Object.entries(shortNames).map(([id,name])=>[name,fixedLabels[id]]));
-  const out=[start,...(header[5]?['出力日時：'+header[5]]:[]),'部品代：'+header[2]+'円','作業人員：'+header[3]+'人','部品送料：'+header[4]+'円',
-   '消耗資材費率：'+rates[1]+'％','撤去品引取費率：'+rates[2]+'％','養生・安全対策費率：'+rates[3]+'％','諸経費率：'+rates[4]+'％','法定福利費率：'+rates[5]+'％','交換作業売価単価：'+prices[1]+'円／人','作業員送料単価：'+prices[2]+'円／人'];
+  const out=[start,...(header[5]?['出力日時：'+header[5]]:[]),'部品代：'+header[2]+'円','作業人員：'+work.holiday+'人','部品送料：'+header[4]+'円',
+   '消耗資材費率：'+rates[1]+'％','撤去品引取費率：'+rates[2]+'％','養生・安全対策費率：'+rates[3]+'％','諸経費率：'+rates[4]+'％','法定福利費率：'+rates[5]+'％','交換作業売価単価：'+work.holidayPrice+'円／人','作業員送料単価：'+work.shipping+'円／人'];
+  if(work.mode)out.push('平日作業人員：'+work.weekday+'人','平日作業単価：'+work.weekdayPrice+'円／人');
   const rest=lines.slice(5);let linkLine,breakdownLine,stateLine;
   for(const line of rest){
    if(line.startsWith(statePrefix)){
@@ -200,7 +242,7 @@
    out.push('表示順：'+printedRows.map(row=>names[row.name]).join('／'));
   }
   out.push('諸経費連動：'+overhead[2],'端数調整：'+overhead[3],'見積金額（税別）：'+header[1]+'円',end);
-  const data=decodeV1(out.join('\n'));
+  const data=decodeV1(out.join('\n'),work.mode);
   for(let i=0;i<printedRows.length;i++){
    const raw=printedRows[i].value,cleaned=raw.replaceAll(',','');
    if(raw.length>40||!/^\d+(?:\.\d{1,12})?$/.test(cleaned)||(raw.includes(',')&&!/^\d{1,3}(?:,\d{3})+(?:\.\d{1,12})?$/.test(raw))||E.decimal(cleaned)!==data.result.rows[i].booked)throw Error('内訳の金額と計算条件が一致しません。');

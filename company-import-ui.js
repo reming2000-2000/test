@@ -3,21 +3,21 @@
  'use strict';
  const C=root.CompanyEstimateImport,E=root.Estimate,$=id=>document.getElementById(id);
  const ratioItems=new Set(['materials','shipping','removal','protection']);
- let adapter,source=null,selections={},itemsById=new Map(),workerOverride=null,workerHint=null;
+ let adapter,source=null,selections={},itemsById=new Map(),workerHint=null,previewMode=null;
  let parseTimer,receipt=false;
 
  function clearPreview(){
   clearTimeout(parseTimer);
-  source=null;selections={};itemsById.clear();workerOverride=null;workerHint=null;receipt=false;
+  source=null;selections={};itemsById.clear();workerHint=null;previewMode=null;receipt=false;
   for(const id of ['company-issues','company-format-rows','company-rows','company-aggregates','company-messages','company-balance'])$(id).replaceChildren();
   for(const id of ['company-error','company-notice'])$(id).textContent='';
-  for(const id of ['company-review','company-commit','company-balance'])$(id).hidden=true;
+  for(const id of ['company-review','company-commit','company-balance','company-worker-fields'])$(id).hidden=true;
   for(const id of ['company-detail','company-worker-edit'])$(id).open=false;
   $('company-apply').disabled=true;
  }
  function reset(){
   clearPreview();
-  $('company-text').value='';$('company-workers').value='';
+  $('company-text').value='';$('company-workers').value='';$('company-weekday-workers').value='';
  }
  function line(element,text,className){
   const node=document.createElement(element);node.textContent=text;
@@ -163,26 +163,36 @@
    next.scrollIntoView({block:'nearest'});
   }
  }
- function updateWorkerHint(){
-  workerHint=C.workersHint(source,selections);
-  if(!workerHint.needed)workerOverride=null;
-  const details=$('company-worker-edit');
+ function updateWorkerHint(mode){
+  previewMode=mode;
+  const next=C.workersHint(source,selections,mode);
+  // Keep manual counts when the source explicitly fixes the same work mode.
+  if(workerHint?.mode===next.mode)return;
+  workerHint=next;
+  const mixed=workerHint.mode==='mixed';
   $('company-worker-fields').hidden=!workerHint.needed;
+  $('company-work-mode').textContent=E.workModes[workerHint.mode]+(workerHint.fromSelection?'（選択中）':'')+'の';
   $('company-worker-toggle').hidden=!workerHint.value;
-  if(!workerHint.value)details.open=true;
-  $('company-workers').value=workerOverride??workerHint.value;
-  showWorkerBasis();
+  if(!workerHint.value)$('company-worker-edit').open=true;
+  $('company-weekday-field').hidden=!mixed;
+  $('company-worker-label').textContent=(mixed?'休日':E.workModes[workerHint.mode])+'作業人員（人工）';
+  $('company-weekday-workers').value=mixed?workerHint.weekday:'';
+  $('company-workers').value=mixed?workerHint.holiday:workerHint.value;
+  $('company-workers-help').textContent=workerHint.reason;
  }
  function showWorkerBasis(){
-  let description=workerHint.reason;
-  if(workerOverride!==null){
-   const parsed=E.parse(workerOverride,'decimal',true);
-   description=parsed.error||parsed.value===null?'有効な作業人員を入力してください。':'手動入力 '+E.format(parsed.value)+'人工';
-  }
+  if(!workerHint)return;
+  const mixed=workerHint.mode==='mixed';
+  const counts=(mixed?['company-weekday-workers','company-workers']:['company-workers'])
+   .map(id=>E.parse($(id).value,'decimal',true));
+  const description=counts.some(p=>p.error||p.value===null)?'有効な作業人員を入力してください。':
+   '手動入力 '+counts.map((p,i)=>(mixed?E.workModes[E.workDays[i].id]:'')+E.format(p.value)+'人工').join('・');
   $('company-workers-help').textContent=description;
  }
  function makePlan(){
-  return C.plan(source,selections,{...adapter.context(),workers:workerOverride??workerHint.value});
+  const context=adapter.context();
+  if(!workerHint||previewMode!==context.workMode)updateWorkerHint(context.workMode);
+  return C.plan(source,selections,{...context,workers:$('company-workers').value,weekdayWorkers:$('company-weekday-workers').value});
  }
  function refresh(){
   if(!source){
@@ -210,7 +220,7 @@
    try{
     source=C.parse(text);
     itemsById=new Map(source.items.map(item=>[item.id,item]));
-    renderRows();updateWorkerHint();
+    renderRows();
     $('company-review').hidden=false;$('company-commit').hidden=false;refresh();
    }catch(error){$('company-error').textContent=error.message;}
   },150);
@@ -219,7 +229,7 @@
   const item=itemsById.get(id),previous=targetOf(item);
   selections[id]={target,extraLabor:target==='extra'&&!!selections[id]?.extraLabor};
   if((previous==='labor')!==(target==='labor')){
-   updateWorkerHint();
+   workerHint=null;
   }
   renderRows(id);refresh();
  }
@@ -242,8 +252,7 @@
     refresh();
    }
   });
-  $('company-workers').addEventListener('input',()=>{
-   workerOverride=$('company-workers').value;
+  for(const id of ['company-workers','company-weekday-workers'])$(id).addEventListener('input',()=>{
    showWorkerBasis();refresh();
   });
   $('company-apply').addEventListener('click',()=>{

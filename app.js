@@ -2,8 +2,8 @@
 const E=window.Estimate;
 const $=id=>document.getElementById(id);
 function catFeedback(type){document.dispatchEvent(new CustomEvent('estimate:feedback',{detail:{type}}));}
-const basic=[['parts','部品代','円','money'],['workers','作業人員','人','decimal'],['shipping','部品送料','円','money']];
-const settings=[['materialsRate','消耗資材費率','％','rate'],['removalRate','撤去品引取費率','％','rate'],['protectionRate','養生・安全対策費率','％','rate'],['laborPrice','交換作業売価単価','円／人','money'],['workerShipping','作業員交通費単価','円／人','money'],['overheadRate','諸経費率','％','rate'],['welfareRate','法定福利費率','％','rate']];
+const basic=[['parts','部品代','円','money'],...E.workDays.map(day=>[day.count,E.workModes[day.id]+'作業人員','人','decimal']),['shipping','部品送料','円','money']];
+const settings=[['materialsRate','消耗資材費率','％','rate'],['removalRate','撤去品引取費率','％','rate'],['protectionRate','養生・安全対策費率','％','rate'],...E.workDays.map(day=>[day.price,E.workModes[day.id]+'作業売価単価','円／人','money']),['workerShipping','作業員交通費単価','円／人','money'],['overheadRate','諸経費率','％','rate'],['welfareRate','法定福利費率','％','rate']];
 const partRatioIds=['materials','removal','protection','shipping'];
 const descriptors=[...basic,...settings];
 let customItems=[],nextCustomId=1;
@@ -34,6 +34,15 @@ function field([id,label,unit,kind]) {
 }
 basic.forEach(d=>$('basic-fields').append(field(d)));
 settings.forEach(d=>$('setting-fields').append(field(d)));
+const workModes=window.createWorkModes(()=>state.work,()=>{
+ finishItemDrag(true,false);clearAdoptionUndo();update();
+});
+function setInputs(p){
+ workModes.select(p?.workMode??'holiday');
+ for(const [id] of descriptors){
+  if($(id))$(id).value=p?E.format(p[id]):E.defaults[id];
+ }
+}
 function resetPartsRateModes(){partsRateModes={materialsRate:'auto',removalRate:'auto'};}
 function syncPartsRates(){
  const parsed=E.parse($('parts').value);
@@ -374,7 +383,7 @@ $('company-recalc-confirm').addEventListener('click',()=>{
 });
 function copyValue(button){
  const id=button.dataset.item,kind=button.dataset.copy,row=state.rows.find(r=>r.id===id);
- return kind==='cost'?E.format(state.costs[id]):kind==='amount'?E.format(id==='welfare'?state.welfare:row.booked):E.copyBasis(state.p,row);
+ return kind==='cost'?E.format(state.costs[id]):kind==='amount'?E.format(id==='welfare'?state.welfare:row.booked):E.copyBasis(state.p,row,state.work);
 }
 function renderCopyMarks(){
  for(const id of copiedValues.keys())if(!$(id))copiedValues.delete(id);
@@ -431,14 +440,14 @@ function readItemTag(id){
  const input=$('tag-'+id),valid=E.itemTags.some(([tag])=>tag===input.value);input.setAttribute('aria-invalid',String(!valid));$('tag-'+id+'-error').textContent=valid?'':'費目タグを選択してください';if(!valid)invalid=true;return valid?input.value:'other';
 }
 function read(input){const result=E.parse(input.value,input.dataset.kind,input.dataset.optional==='true');input.setAttribute('aria-invalid',String(!!result.error));$(input.id+'-error').textContent=result.error; if(result.error)invalid=true;return result.value;}
-function basis(p,result){return {overhead:`小計 × ${E.format(p.overheadRate)}％`,parts:'基本入力の部品代',materials:`部品代 × ${E.format(p.materialsRate)}％`,removal:`部品代 × ${E.format(p.removalRate)}％`,protection:`部品代 × ${E.format(p.protectionRate)}％`,labor:`売価：${E.format(p.workers)}人 × ${E.yen(p.laborPrice)} ＝ ${E.yen(result.rows.find(r=>r.id==='labor').standard)}`,shipping:`${E.format(p.workers)}人 × ${E.yen(p.workerShipping)} ＋ ${E.yen(p.shipping)}`};}
+function basis(p,result){return {overhead:`小計 × ${E.format(p.overheadRate)}％`,parts:'基本入力の部品代',materials:`部品代 × ${E.format(p.materialsRate)}％`,removal:`部品代 × ${E.format(p.removalRate)}％`,protection:`部品代 × ${E.format(p.protectionRate)}％`,labor:`売価：${E.laborBasis(result.work)} ＝ ${E.yen(result.work.labor)}`,shipping:`${E.format(result.work.workers)}人 × ${E.yen(p.workerShipping)} ＋ ${E.yen(p.shipping)}`};}
 function diffClass(node,value){node.classList.toggle('increase',value>0n);node.classList.toggle('decrease',value<0n);}
 function update(){
  updateRevision++;
  renderPartsRateModes();
- invalid=false;const p={},adopted={},memos={};
+ invalid=false;const p={workMode:workModes.mode},adopted={},memos={};
  descriptors.forEach(([id])=>{
-  const value=read($(id));
+  const value=$(id)?read($(id)):0n; // Inactive personnel fields are outside the form.
   // Validate drafts immediately while retaining the confirmed rate until the field is left.
   p[id]=pendingLinkedRates.has(linkedRateItems[id])?state.p[id]:value;
  });
@@ -450,6 +459,13 @@ function update(){
   memos[id]=$('memo-'+id).value;
  });
  const result=E.calculate(p,adopted,overheadMode(),extraInputs,rateLinks,rowOrder);
+ const workerError=E.workersError(result.work.workers);
+ if(workerError){
+  invalid=true;$('workers').setAttribute('aria-invalid','true');$('workers-error').textContent=workerError;
+ }
+ const prices=result.work.lines.map(day=>E.workModes[day.id]+' '+E.yen(day.price)+'／人');
+ if(p.workMode==='mixed')prices.push('合計 '+E.format(result.work.workers)+'人');
+ $('work-mode-guide').textContent=prices.join('　');
  if(!overheadManual&&!rateLinks.overhead)$('adopt-overhead').value=overheadRounded?E.format(result.overhead):'';
  const currentBasis=result.subtotal.toString()+':'+p.overheadRate.toString();
  if(overheadManual&&!invalid&&overheadFixedBasis===null)overheadFixedBasis=currentBasis;
@@ -474,14 +490,14 @@ function update(){
   details.querySelector('summary').textContent=changed?'補正理由・詳細':'詳細・メモ';
   if(r.custom){$('row-'+r.id).setAttribute('aria-label',r.label);$('copy-amount-'+r.id).setAttribute('aria-label',r.label+'の見積計上額をコピー');$('copy-basis-'+r.id).setAttribute('aria-label',r.label+'の算定根拠をコピー');}
   $('copy-amount-'+r.id).title=r.label+'の金額をコピー：'+E.format(r.booked);
-  $('copy-basis-'+r.id).title=r.label+'の算定根拠をコピー：'+E.copyBasis(p,r);
+  $('copy-basis-'+r.id).title=r.label+'の算定根拠をコピー：'+E.copyBasis(p,r,result.work);
   if(Object.hasOwn(result.costs,r.id))$(r.id==='labor'?'labor-cost':'cost-'+r.id).textContent=E.yen(result.costs[r.id]);
   if(Object.hasOwn(result.costs,r.id))$('copy-cost-'+r.id).title=r.label+'の参考原価をコピー：'+E.format(result.costs[r.id]);
   clearTimeout(copyFeedbackTimers.get(r.id));copyFeedbackTimers.delete(r.id);
   $('row-copy-feedback-'+r.id).hidden=true;
   $('row-copy-feedback-'+r.id).replaceChildren();
  }
- $('cost-info-labor').title=`作業人員 ${E.format(p.workers)}人 × ${E.yen(E.laborCostPrice)} ＝ ${E.yen(result.laborCost)}（1円未満切り捨て）`;
+ $('cost-info-labor').title=`作業人員 ${E.format(result.work.workers)}人 × ${E.yen(E.laborCostPrice)} ＝ ${E.yen(result.laborCost)}（1円未満切り捨て）`;
  $('labor-cost-warning').hidden=invalid||result.rows.find(row=>row.id==='labor').booked>=result.laborCost;
  for(const id of ['subtotal','welfare'])$(id).textContent=E.yen(result[id]);
  $('welfare-cost').textContent=E.yen(result.welfareCost);
@@ -659,20 +675,29 @@ $('discount-form').addEventListener('focusin',event=>{const el=event.target;if(e
  if(start!==null&&end!==null)el.setSelectionRange(before.slice(0,start).replaceAll(',','').length,before.slice(0,end).replaceAll(',','').length);
 }});
 $('discount-form').addEventListener('focusout',event=>{const el=event.target;if(!el.dataset.kind)return;const parsed=E.parse(el.value,el.dataset.kind,true);if(!parsed.error&&parsed.value!==null)el.value=E.format(parsed.value);});
-$('reset').addEventListener('click',()=>{if(!window.confirm('基本入力・採用額・メモ・標準設定をすべて初期状態に戻しますか？'))return;resetWorkflow();resetCustomItems();descriptors.forEach(([id])=>$(id).value=E.defaults[id]);E.items.forEach(([id])=>{$('adopt-'+id).value='';$('memo-'+id).value='';$('detail-'+id).open=false;});resetOverhead();resetDiscounts();resetImport();resetPartsRateModes();update();$('parts').focus();catFeedback('reset');});
+$('reset').addEventListener('click',()=>{if(!window.confirm('基本入力・採用額・メモ・標準設定をすべて初期状態に戻しますか？'))return;resetWorkflow();resetCustomItems();setInputs();E.items.forEach(([id])=>{$('adopt-'+id).value='';$('memo-'+id).value='';$('detail-'+id).open=false;});resetOverhead();resetDiscounts();resetImport();resetPartsRateModes();update();$('parts').focus();catFeedback('reset');});
 function stamp(date=new Date()){
  const f=new Intl.DateTimeFormat('ja-JP',{timeZone:'Asia/Tokyo',year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hourCycle:'h23'});const p=Object.fromEntries(f.formatToParts(date).map(v=>[v.type,v.value]));
  return {display:`${p.year}/${p.month}/${p.day} ${p.hour}:${p.minute}:${p.second}（日本時間）`,file:`estimate_${p.year}${p.month}${p.day}_${p.hour}${p.minute}${p.second}.png`};
 }
+function basicLines(p,work){
+ return ['作業モード：'+E.workModes[work.mode],
+  ...basic.map(([id,label,unit])=>label+'：'+E.format(p[id])+unit),
+  '合計作業人員：'+E.format(work.workers)+'人'];
+}
 function summary(time){
  const s=state, sections=[];
- sections.push(['基本条件',basic.map(([id,label,unit])=>`${label}：${E.format(s.p[id])}${unit}`)]);
+ sections.push(['基本条件',basicLines(s.p,s.work)]);
  sections.push(['標準設定',settings.map(([id,label,unit])=>`${label}：${E.format(s.p[id])}${unit}`)]);
  if(s.settingChanges.length)sections.push(['標準設定の変更',s.settingChanges]);
  sections.push(['見積内訳',[...s.rows.map(r=>`${r.label}：${E.yen(r.booked)}`),`小計（諸経費・法定福利費を除く）：${E.yen(s.subtotal)}`,`法定福利費（${s.extraItems.some(item=>item.tag==='labor')?'対象作業費合計':'採用交換作業費'} × ${E.format(s.p.welfareRate)}％・切り捨て）：${E.yen(s.welfare)}`,`見積金額（税別）：${E.yen(s.total)}`]]);
  if(s.extraItems.some(item=>item.tag!=='other'))sections.push(['追加項目のタグ',s.rows.filter(row=>row.custom&&row.tag!=='other').map(row=>row.label+'：'+new Map(E.itemTags).get(row.tag)+(row.tag==='labor'?'（法定福利費対象）':''))]);
  if(s.extraItems.some(item=>item.tag==='labor'))sections.push(['法定福利費の算定対象',[...s.rows.filter(row=>row.tag==='labor').map(row=>row.label+'：'+E.yen(row.booked)),'対象作業費合計：'+E.yen(s.welfareBase)]]);
- sections.push(['交換作業費の売価・原価',[basis(s.p,s).labor,`見積計上額：${E.yen(s.rows.find(r=>r.id==='labor').booked)}`,`原価（参考）：${E.format(s.p.workers)}人 × ${E.yen(E.laborCostPrice)} ＝ ${E.yen(s.laborCost)}`, '原価は1円未満切り捨て。確認用の表示で、見積総額には加算しません。']]);
+ const laborDetails=s.work.mode==='mixed'?[
+  ...s.work.lines.map(day=>E.workModes[day.id]+'：'+E.format(day.count)+'人 × '+E.yen(day.price)+' ＝ '+E.yen(day.amount)),
+  '売価（標準額）：'+E.yen(s.work.labor)
+ ]:[basis(s.p,s).labor];
+ sections.push(['交換作業費の売価・原価',[...laborDetails,`見積計上額：${E.yen(s.rows.find(r=>r.id==='labor').booked)}`,`原価（参考）：${E.format(s.work.workers)}人 × ${E.yen(E.laborCostPrice)} ＝ ${E.yen(s.laborCost)}`, '原価は1円未満切り捨て。確認用の表示で、見積総額には加算しません。']]);
  sections.push(['作業経費の参考原価（利益率38％）',[...s.rows.filter(row=>E.expenseCostIds.includes(row.id)).map(row=>`${row.label}：売価 ${E.yen(row.booked)} → 参考原価 ${E.yen(s.costs[row.id])}`),'参考原価＝見積計上額×62％、1円未満切り捨て。見積総額には加算しません。']]);
  sections.push(['法定福利費の原価',[`売価（見積計上額）：${E.yen(s.welfare)}`,`原価（参考）：${E.yen(s.welfare)} × 0.66 ＝ ${E.yen(s.welfareCost)}`, '原価は1円未満切り捨て。確認用の表示で、見積総額には加算しません。']]);
  if(Object.keys(rateLinks).length)sections.push(['引継掛率で連動する費目',s.rows.filter(r=>rateLinks[r.id]).map(r=>r.label+'：'+(r.id==='overhead'?'小計':'部品代')+'比 約'+E.ratio(rateLinks[r.id].amount,rateLinks[r.id].base,4,false))]);
@@ -702,14 +727,14 @@ $('check-import').addEventListener('click',()=>{
    r.label+'：'+E.yen(r.booked)+(data.roundedItems?.includes(r.id)?'（端数調整済み）':'（手動固定）'));
   const settingLines=settings.map(([id,label,unit])=>label+'：'+E.format(data.p[id])+unit+
    (partsRateIds.includes(id)?'（'+partsRateModeLabel(data.partsRateModes?.[id]??'imported',data.p.parts>0n)+'）':''));
-  $('import-summary').textContent=[...(data.time?['出力日時：'+data.time]:[]),...basic.map(([id,label,unit])=>label+'：'+E.format(data.p[id])+unit),...settingLines,'追加項目：'+data.extraItems.length+'項目',...data.result.rows.map(row=>row.label+'：'+E.yen(row.booked)+(row.custom?'〔'+new Map(E.itemTags).get(row.tag)+'〕':'')),...(data.extraItems.some(item=>item.tag==='labor')?['法定福利費の対象作業費合計：'+E.yen(data.result.welfareBase),'法定福利費：'+E.yen(data.result.welfare)]:[]),'復元後の見積金額（税別）：'+E.yen(data.result.total),'諸経費：'+({auto:'自動連動',rounded:'端数調整付き自動連動',manual:'手動固定',linked:'引継掛率で自動連動'}[data.mode]),...linkLines,...adoptionLines,...data.result.rows.filter(r=>data.memos[r.id]).map(r=>r.label+' メモ：'+data.memos[r.id]),'反映後、基本入力の部品代などを変更して再計算できます。'].join('\n');
+  $('import-summary').textContent=[...(data.time?['出力日時：'+data.time]:[]),...basicLines(data.p,data.result.work),...settingLines,'追加項目：'+data.extraItems.length+'項目',...data.result.rows.map(row=>row.label+'：'+E.yen(row.booked)+(row.custom?'〔'+new Map(E.itemTags).get(row.tag)+'〕':'')),...(data.extraItems.some(item=>item.tag==='labor')?['法定福利費の対象作業費合計：'+E.yen(data.result.welfareBase),'法定福利費：'+E.yen(data.result.welfare)]:[]),'復元後の見積金額（税別）：'+E.yen(data.result.total),'諸経費：'+({auto:'自動連動',rounded:'端数調整付き自動連動',manual:'手動固定',linked:'引継掛率で自動連動'}[data.mode]),...linkLines,...adoptionLines,...data.result.rows.filter(r=>data.memos[r.id]).map(r=>r.label+' メモ：'+data.memos[r.id]),'反映後、基本入力の部品代などを変更して再計算できます。'].join('\n');
   pendingImport=data;$('import-preview').hidden=false;
  }catch(error){$('import-error').textContent=error.message;}
 });
 function restoreConditions(data){
  resetWorkflow();settingSources=data.settingSources??Object.fromEntries(settings.map(([id])=>[id,'imported']));
  resetCustomItems();resetOverhead();resetDiscounts();
- descriptors.forEach(([id])=>$(id).value=E.format(data.p[id]));
+ setInputs(data.p);
  for(const item of data.extraItems){
   const definition={id:item.id,label:'追加項目'+nextCustomId};nextCustomId++;
   customItems.push(definition);$('cost-rows').insertBefore(createCostRow(item.id,definition.label,true),customToolbar);
@@ -769,15 +794,15 @@ $('save-image').addEventListener('click',async()=>{
  finally{button.disabled=invalid;}
 });
 // Browser back/forward caches must not retain previous input values.
-window.addEventListener('pageshow',()=>{resetWorkflow();resetCustomItems();descriptors.forEach(([id])=>$(id).value=E.defaults[id]);E.items.forEach(([id])=>{$('adopt-'+id).value='';$('memo-'+id).value='';$('detail-'+id).open=false;});resetOverhead();resetDiscounts();resetImport();resetPartsRateModes();update();});
+window.addEventListener('pageshow',()=>{resetWorkflow();resetCustomItems();setInputs();E.items.forEach(([id])=>{$('adopt-'+id).value='';$('memo-'+id).value='';$('detail-'+id).open=false;});resetOverhead();resetDiscounts();resetImport();resetPartsRateModes();update();});
 update();
 window.CompanyImportUI.init({
  context:()=>{
   const values={};for(const [id,, ,kind] of settings){const parsed=E.parse($(id).value,kind);if(parsed.error)throw Error('CATの標準設定を確認してください');values[id]=state.p[id];}
-  return {settings:values,autoRates:Object.fromEntries(partsRateIds.map(id=>[id,partsRateModes[id]==='auto']))};
+  return {workMode:state.work.mode,settings:values,autoRates:Object.fromEntries(partsRateIds.map(id=>[id,partsRateModes[id]==='auto']))};
  },
  hasInput:()=>invalid||overheadRounded||customItems.length>0||Object.keys(settingSources).length>0||
-  basic.some(([id])=>$(id).value.replaceAll(',','')!==E.defaults[id])||
+  basic.some(([id])=>$(id)&&$(id).value.replaceAll(',','')!==E.defaults[id])||
   state.rows.some(row=>row.adopted!==null||state.memos[row.id])||
   settings.some(([id])=>$(id).value.replaceAll(',','')!==E.defaults[id])||
   ['discount-rate','discount-amount'].some(id=>$(id).value.trim()!==''),

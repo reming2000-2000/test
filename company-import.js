@@ -205,36 +205,82 @@
   }
   return evidence;
  }
- function workersHint(document,selections={}){
+ // Read day labels, never infer them from the unit price or total.
+ function laborDay(item){
+  const name=compact(item.name),category=compact(item.category);
+  const notes=[item.memo,...(item.costNotes??[])].map(norm);
+  const labels=new Set();
+  for(const {id} of E.workDays){
+   const label=E.workModes[id];
+   if(category===label||name.startsWith(label+'交換作業費')||
+      name.endsWith('交換作業費'+label)||name.endsWith('('+label+')'))labels.add(id);
+  }
+  // A single complete formula can also be copied into the cost continuation.
+  const marked=notes.filter(note=>/平日|休日/.test(note));
+  const note=compact(marked[0]??item.memo);
+  const unclear={day:'mixed',ambiguous:true};
+  if(marked.length>1||/\d\s+\d/.test(marked[0]??item.memo))return unclear;
+  const split=/^平日([\d,.]+)人(?:[×x*]([\d,.]+)円?)?[+・]休日([\d,.]+)人(?:[×x*]([\d,.]+)円?)?(?:[+−-]([\d,.]+))?$/i.exec(note);
+  if(split){
+   if(labels.size)return unclear;
+   const weekday=E.parse(split[1],'decimal'),holiday=E.parse(split[3],'decimal');
+   if(weekday.error||holiday.error||[split[2],split[4],split[5]].some(n=>n!==undefined&&amount(n)===null))return unclear;
+   return {day:'mixed',weekday:weekday.value,evidence:{value:weekday.value+holiday.value,basis:note}};
+  }
+  if(/平日/.test(name+note)&&/休日/.test(name+note))return unclear;
+  const prefix=/^(平日|休日)(?=[:0-9]|$)/.exec(note);
+  if(prefix)labels.add(prefix[1]==='平日'?'weekday':'holiday');
+  if(labels.size>1||marked.length&&!prefix)return unclear;
+  const [day]=labels;
+  const single=/^(?:平日|休日)?([\d,.]+)人(?:[×x*]([\d,.]+)円?(?:[+−-]([\d,.]+))?)?$/i.exec(note);
+  if(!single)return {day};
+  const count=E.parse(single[1],'decimal');
+  const uncertainMultiplier=single[2]&&!day&&!/[,円]/.test(note);
+  if(count.error||uncertainMultiplier||[single[2],single[3]].some(n=>n!==undefined&&amount(n)===null))return {day,error:true};
+  return {day,evidence:{value:count.value,basis:note}};
+ }
+ function workersHint(document,selections={},selectedMode='holiday'){
   const labor=document.items.filter(item=>selected(item,selections).target==='labor');
-  if(!labor.length)return {needed:false,value:'0',reason:''};
-  const manual=reason=>({needed:true,value:'',reason});
-  let sum=0n;const bases=[];
-  for(const item of labor){
-   const evidence=[];
-   if(/^(人工|人日)$/.test(compact(item.unit))&&norm(item.quantity)){
+  if(!labor.length)return {needed:false,mode:selectedMode,value:'0',weekday:'0',holiday:'0',reason:''};
+  const days=labor.map(laborDay);
+  const known=new Set(days.map(entry=>entry.day).filter(Boolean));
+  const unclear=days.some(entry=>!entry.day);
+  const mode=known.size===0?selectedMode:known.size===1&&!unclear?[...known][0]:'mixed';
+  const manual=reason=>({needed:true,mode,value:'',weekday:'',holiday:'',reason});
+  if(days.some(entry=>entry.ambiguous))return manual('作業区分を確認して平日・休日に振り分けてください。');
+  let sum=0n,weekday=0n;const bases=[];
+  for(const [i,item] of labor.entries()){
+   const typed=days[i],evidence=[];
+   if(typed.error)return manual('作業人員の表記を確認してください。');
+   if(/^(人工|人日|人|名)$/.test(compact(item.unit))&&norm(item.quantity)){
     const parsed=E.parse(item.quantity,'decimal');
     if(parsed.error)return manual('人工の表記を確認して入力してください。');
     evidence.push({value:parsed.value,basis:E.format(parsed.value)+'人工'});
    }
-   const saleEvidence=memoWorkerEvidence(norm(item.memo));
+   const saleEvidence=typed.evidence?.basis===compact(item.memo)?[typed.evidence]:memoWorkerEvidence(norm(item.memo));
    if(!saleEvidence)return manual('作業人員を確認して入力してください。');
    evidence.push(...saleEvidence);
    const hasSaleEvidence=evidence.length>0;
    for(const note of item.costNotes??[]){
-    const costEvidence=memoWorkerEvidence(norm(note),true);
+    const costEvidence=typed.evidence?.basis===compact(note)?[typed.evidence]:memoWorkerEvidence(norm(note),true);
     if(!costEvidence)return manual('原価行の備考に複数の解釈があります。作業人員を確認して入力してください。');
     evidence.push(...costEvidence);
    }
    if(!evidence.length)return manual('数量・備考から確定できません。作業人員を入力してください。');
    if(evidence.some(entry=>entry.value!==evidence[0].value))return manual('作業人員の表記が一致しません。確認して入力してください。');
    sum+=evidence[0].value;
+   weekday+=typed.weekday??(typed.day==='weekday'?evidence[0].value:0n);
    bases.push(hasSaleEvidence?(saleEvidence.at(-1)??evidence[0]).basis:evidence.at(-1).basis+' → '+E.format(evidence[0].value)+'人工');
   }
   const raw=E.format(sum).replaceAll(',',''),check=E.parse(raw,'decimal');
   if(check.error)return manual('作業人員がCATの入力範囲外です。');
+  if(mode==='mixed'){
+   if(unclear)return manual('合計'+E.format(sum)+'人工。平日・休日の人員をそれぞれ入力してください。');
+   return {needed:true,mode,value:raw,weekday:E.format(weekday),holiday:E.format(sum-weekday),
+    reason:'平日'+E.format(weekday)+'人工・休日'+E.format(sum-weekday)+'人工'};
+  }
   const basis=bases.length===1?bases[0]:`${bases.length}明細の合計 ${E.format(sum)}人工`;
-  return {needed:true,value:raw,reason:basis};
+  return {needed:true,mode,fromSelection:unclear,value:raw,reason:basis};
  }
  function plan(document,selections={},options={}){
   const errors=[],warnings=[],totals=Object.fromEntries(E.items.map(([id])=>[id,0n])),extras=[],excluded=[];
@@ -263,10 +309,21 @@
   }
   if(extras.length>100)errors.push('追加項目は100項目までです');
   for(const [id,total] of Object.entries(totals))if(total>1000000000000n*E.SCALE)errors.push(new Map(E.items).get(id)+'の合計がCATの入力上限を超えています');
-  const hint=workersHint(document,selections),rawWorkers=hint.needed?(options.workers??hint.value):'0';
-  const workers=E.parse(rawWorkers,'decimal');
-  if(hint.needed&&(!norm(rawWorkers)||workers.error))errors.push('交換作業費の作業人員を入力してください');
-  const p={...Object.fromEntries(Object.entries(E.defaults).map(([id,n])=>[id,E.decimal(n)])),...options.settings,parts:totals.parts,workers:workers.error?0n:workers.value,shipping:0n};
+  const hint=workersHint(document,selections,options.workMode);
+  const p={...Object.fromEntries(Object.entries(E.defaults).map(([id,n])=>[id,E.decimal(n)])),...options.settings,
+   workMode:hint.mode,parts:totals.parts,workers:0n,weekdayWorkers:0n,shipping:0n};
+  if(hint.needed){
+   const mixed=hint.mode==='mixed';
+   for(const day of E.workDays){
+    if(!mixed&&hint.mode!==day.id)continue;
+    const raw=mixed?(options[day.count]??hint[day.id]):(options.workers??hint.value);
+    const parsed=E.parse(raw,'decimal',true);
+    if(parsed.error||parsed.value===null)errors.push(mixed?E.workModes[day.id]+'作業人員を入力してください':'交換作業費の作業人員を入力してください');
+    else p[day.count]=parsed.value;
+   }
+   const workerError=E.workersError(p.workers+p.weekdayWorkers);
+   if(workerError)errors.push(workerError);
+  }
   const rates=E.partsRates(p.parts);
   for(const id of ['materialsRate','removalRate'])if(options.autoRates?.[id]&&p.parts>0n)p[id]=rates[id];
   const adopted={...totals,parts:null},memos=Object.fromEntries([...E.items,...extras.map(item=>[item.id,item.label])].map(([id])=>[id,'']));
